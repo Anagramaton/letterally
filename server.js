@@ -1,944 +1,478 @@
-'use strict';
+import 'dotenv/config';
+import express from 'express';
+import http from 'http';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { Server } from 'socket.io';
+import { TikTokLiveConnection, WebcastEvent, ControlEvent } from 'tiktok-live-connector';
 
-const TIKTOK_USERNAME = (process.env.TIKTOK_USERNAME || 'stream_account').trim();
-const TIKTOK_ROOM_ID = (process.env.TIKTOK_ROOM_ID || '').trim();
-const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'admindev';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.PORT) || 3000;
+const ROUND_SECONDS = Number(process.env.ROUND_SECONDS) || 210;
+const MISSED_SECONDS = 7; // results page: the missed words first...
+const PODIUM_SECONDS = 10; // ...then the winners podium (about 3s to animate in, 7s to look at)...
+const ALLTIME_SECONDS = 8; // ...and last the all-time leaderboard
+const RESULTS_SECONDS = MISSED_SECONDS + PODIUM_SECONDS + ALLTIME_SECONDS;
+const COUNTDOWN_SECONDS = 3;
+const RETRY_SECONDS = Number(process.env.RETRY_SECONDS) || 30; // how often to look for the LIVE until it is up
+const MIN_WORDS = 30;
+const CLIMB_STEPS = 100; // tile tweaks tried per board: higher gives more words but a longer pause
+const MAX_REPEAT = 5;
+const MIN_LEN = 4;
+const MAX_LEN = 13;
+const RADIUS = 3;
+const DATA_DIR = path.join(__dirname, 'data');
+const LEADERBOARD_FILE = path.join(DATA_DIR, 'leaderboard.json');
 
-const path = require('path');
-const fs = require('fs');
-const http = require('http');
-const express = require('express');
-const { Server } = require('socket.io');
-const { WebcastPushConnection } = require('tiktok-live-connector');
+// ---------- Trie ----------
+class TrieNode {
+  constructor() {
+    this.children = new Map();
+    this.isWord = false;
+  }
+}
+const root = new TrieNode();
+function insertWord(word) {
+  let node = root;
+  for (const ch of word) {
+    let next = node.children.get(ch);
+    if (!next) {
+      next = new TrieNode();
+      node.children.set(ch, next);
+    }
+    node = next;
+  }
+  node.isWord = true;
+}
 
-const PORT = process.env.PORT || 3000;
+async function loadWords() {
+  let count = 0;
+  for (let n = MIN_LEN; n <= MAX_LEN; n++) {
+    try {
+      const mod = await import(`./words/wordList_${n}.js`);
+      for (const w of mod.default) {
+        const word = String(w).toLowerCase().trim();
+        if (/^[a-z]+$/.test(word) && word.length >= MIN_LEN && word.length <= MAX_LEN) {
+          insertWord(word);
+          count++;
+        }
+      }
+    } catch (err) {
+      console.error(`Failed to load wordList_${n}.js:`, err.message);
+    }
+  }
+  console.log(`Loaded ${count} words into trie`);
+}
 
-const DAMAGE_PER_DIAMOND = 1;
-const POWER_FILL_PER_LIKE = 0.08;
-const POWER_FILL_SMALL_GIFT = 4;
-const POWER_THRESHOLD = 100;
-const POWER_DURATION_MS = 60_000;
-const MATCH_DURATION_MS = 5 * 60_000;
-const POST_GAME_WAIT_MS = 15_000;
-const GIFT_MIN_INTERVAL_MS = 120;
-const LIKE_BATCH_MS = 40;
-const MAX_LIKES_PER_BATCH = 400;
-const GIFT_BATCH_MS = 500;
+// ---------- Board ----------
+const DIRS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
+const key = (q, r) => `${q},${r}`;
 
-const BONUS_POOL_RATE = 0.01;
-const CRIT_CHANCE = 0.05;
-const COMBO_CHAIN_THRESHOLD = 5;
-const COMBO_DAMAGE_BONUS = 1.2;
-const SUDDEN_DEATH_DAMAGE_MULT = 5;
-const VIP_SESSION_DIAMONDS = 4000;
-const VIP_FOLLOWER_MIN = 50000;
-const AUTO_JOIN_SOLDIER_ENABLED = true;
-
-const KILL_FEED_MIN_DAMAGE = 1200;
-const KILL_FEED_MIN_MULT = 25;
-
-const LEADERBOARD_FILE = path.join(__dirname, 'data', 'leaderboard.json');
-
-let gameState = {
-  red: { hp: 10000, maxHp: 10000, captain: null },
-  blue: { hp: 10000, maxHp: 10000, captain: null },
-  running: true,
-  winner: null,
-  gameStartedAt: Date.now(),
+const VOWEL_W = { a: 7, e: 13, i: 9, o: 7, u: 3.5 };
+const CONS_W = {
+  b: 2, c: 3, d: 5, f: 1.5, g: 4, h: 2, j: 0.5, k: 0.7, l: 5, m: 3, n: 7, p: 3,
+  qu: 0.5, r: 7, s: 8, t: 8, v: 1, w: 1.5, x: 0.4, y: 1.5, z: 0.4,
 };
 
-let matchDurationMs = MATCH_DURATION_MS;
-let bonusPool = 0;
-let suddenDeath = false;
-let suddenDeathAnnounced = false;
-let lastGiftTeam = null;
-let comboCount = 0;
-
-const userTeams = new Map();
-const teamSpend = { red: new Map(), blue: new Map() };
-const teamMatchDamage = { red: new Map(), blue: new Map() };
-const lastGiftAt = new Map();
-const userLifetimeGifts = new Map();
-let lastHitOnTower = { red: null, blue: null };
-let lastLikeCount = 0;
-let powerBoost = { progress: 0, activeUntil: 0 };
-let doubleMultiplierUntil = 0;
-let postGameTimer = null;
-let tiktokConn = null;
-let reconnectTimer = null;
-let likeBatchTimer = null;
-let pendingLikes = 0;
-let last60Announced = false;
-const lastWelcomeAt = new Map();
-const WELCOME_COOLDOWN_MS = 90_000;
-const SPIKER_INTERVAL_MS = 45_000;
-const BONUS_DROP_BUCKETS = [1, 2, 5, 10, 50, 100];
-
-const giftBatchQueue = [];
-let giftBatchTimer = null;
-
-function dayKey() {
-  return new Date().toISOString().slice(0, 10);
+function pick(weights) {
+  const entries = Object.entries(weights);
+  let total = 0;
+  for (const [, w] of entries) total += w;
+  let x = Math.random() * total;
+  for (const [l, w] of entries) {
+    x -= w;
+    if (x <= 0) return l;
+  }
+  return entries[0][0];
 }
 
-function readLeaderboard() {
+// Each board gets one common suffix laid along a connected path of tiles and one two-letter tile.
+const SUFFIXES = ['ies', 'ness', 'tion', 'ment', 'ing', 'lly', 'ier', 'ture', 'man', 'some', 'able', 'ist', 'ish', 'ship', 'tic', 'tor'];
+const MULTI_TILES = ['er', 'ed', 're', 'un', 'on', 'an', 'ce', 'ch', 'ck', 'nt', 'co', 'in', 'll', 'ss', 'oo', 'al', 'ly'];
+const randomItem = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+function plantSuffix(letters, coords, suffix) {
+  const onBoard = new Set(coords.map((c) => key(c.q, c.r)));
+  for (let tries = 0; tries < 40; tries++) {
+    const path = [randomItem(coords)];
+    while (path.length < suffix.length) {
+      const last = path[path.length - 1];
+      const options = DIRS
+        .map(([dq, dr]) => ({ q: last.q + dq, r: last.r + dr }))
+        .filter((c) => onBoard.has(key(c.q, c.r)) && !path.some((p) => p.q === c.q && p.r === c.r));
+      if (!options.length) break;
+      path.push(randomItem(options));
+    }
+    if (path.length === suffix.length) {
+      path.forEach((c, i) => letters.set(key(c.q, c.r), suffix[i]));
+      return;
+    }
+  }
+}
+
+function buildBoard() {
+  const coords = [];
+  for (let q = -RADIUS; q <= RADIUS; q++) {
+    for (let r = -RADIUS; r <= RADIUS; r++) {
+      if (Math.abs(q + r) <= RADIUS) coords.push({ q, r });
+    }
+  }
+  const letters = new Map();
+  // plantSuffix(letters, coords, randomItem(SUFFIXES));
+  const free = coords.filter((c) => !letters.has(key(c.q, c.r)));
+  const spot = randomItem(free);
+  // letters.set(key(spot.q, spot.r), randomItem(MULTI_TILES));
+
+  // planted tiles count toward the 14-16 vowel target
+  const vowelTarget = 14 + Math.floor(Math.random() * 3);
+  let vowels = 0;
+  for (const l of letters.values()) if (/[aeiou]/.test(l)) vowels++;
+  const rest = coords.filter((c) => !letters.has(key(c.q, c.r)));
+  const vowelCount = Math.max(0, vowelTarget - vowels);
+  const fill = rest.map((_, i) => (i < vowelCount ? pick(VOWEL_W) : pick(CONS_W)));
+  for (let i = fill.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [fill[i], fill[j]] = [fill[j], fill[i]];
+  }
+  rest.forEach((c, i) => letters.set(key(c.q, c.r), fill[i]));
+  const board = coords.map((c) => ({ q: c.q, r: c.r, letter: letters.get(key(c.q, c.r)) }));
+
+  // only unplanted tiles change, so the suffix and two-letter tile survive
+  const open = new Set(rest.map((c) => key(c.q, c.r)));
+  const loose = board.filter((t) => open.has(key(t.q, t.r)));
+  let best = solve(board).size;
+  for (let i = 0; i < CLIMB_STEPS; i++) {
+    const a = randomItem(loose);
+    const b = randomItem(loose);
+    const before = [a.letter, b.letter];
+    if (Math.random() < 0.5) {
+      [a.letter, b.letter] = [b.letter, a.letter]; // swap two tiles
+    } else {
+      // vowel for vowel, consonant for consonant, so the vowel target holds
+      const l = pick(/[aeiou]/.test(a.letter) ? VOWEL_W : CONS_W);
+      if (board.filter((t) => t.letter === l).length < MAX_REPEAT) a.letter = l;
+    }
+    const n = solve(board).size;
+    if (n >= best) best = n;
+    else [a.letter, b.letter] = before;
+  }
+
+  // two random bonus tiles: a word through one scores double, through both triple
+  const first = randomItem(board);
+  first.bonus = 1;
+  randomItem(board.filter((t) => t !== first)).bonus = 2;
+  return board;
+}
+
+const bonusCount = (path) => path.filter((c) => c.bonus).length;
+
+function solve(tiles) {
+  const map = new Map(tiles.map((t) => [key(t.q, t.r), t]));
+  const found = new Map(); // word -> path
+  const visited = new Set();
+  const pathStack = [];
+  let letters = '';
+
+  function dfs(tile, node) {
+    let next = node;
+    for (const ch of tile.letter) {
+      next = next.children.get(ch); // a Qu tile walks two trie steps
+      if (!next) return;
+    }
+    const k = key(tile.q, tile.r);
+    visited.add(k);
+    pathStack.push({ q: tile.q, r: tile.r, bonus: tile.bonus });
+    letters += tile.letter;
+    // a word spelled more than one way keeps the path through the most bonus tiles
+    if (next.isWord && (!found.has(letters) || bonusCount(pathStack) > bonusCount(found.get(letters)))) {
+      found.set(letters, pathStack.slice());
+    }
+    if (pathStack.length < MAX_LEN) {
+      for (const [dq, dr] of DIRS) {
+        const nb = map.get(key(tile.q + dq, tile.r + dr));
+        if (nb && !visited.has(key(nb.q, nb.r))) dfs(nb, next);
+      }
+    }
+    letters = letters.slice(0, -tile.letter.length);
+    pathStack.pop();
+    visited.delete(k);
+  }
+
+  for (const t of tiles) dfs(t, root);
+  return found;
+}
+
+// ---------- Leaderboard ----------
+// YYYY-MM-DD in this computer's time zone, so the daily board resets at local midnight (not midnight UTC)
+const today = () => {
+  const now = new Date();
+  return new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+};
+// one file holds both boards: scores (today only) and allTime (never reset)
+let leaderboard = loadLeaderboard();
+function loadLeaderboard() {
   try {
-    const d = fs.readFileSync(LEADERBOARD_FILE, 'utf8');
-    return JSON.parse(d);
-  } catch (_) {
-    return { dayKey: dayKey(), entries: {} };
+    const data = JSON.parse(fs.readFileSync(LEADERBOARD_FILE, 'utf8'));
+    // a file saved before all-time stats existed: start the totals from the scores it has
+    data.allTime ||= structuredClone(data.scores || {});
+    return data;
+  } catch {}
+  return { date: today(), scores: {}, allTime: {} };
+}
+function saveLeaderboard() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    // written beside the real file then swapped in, so a crash mid-save can't wipe the all-time totals
+    fs.writeFileSync(`${LEADERBOARD_FILE}.tmp`, JSON.stringify(leaderboard, null, 2));
+    fs.renameSync(`${LEADERBOARD_FILE}.tmp`, LEADERBOARD_FILE);
+  } catch (err) {
+    console.error('Could not save leaderboard:', err.message);
   }
 }
-
-function writeLeaderboard(lb) {
-  fs.mkdirSync(path.dirname(LEADERBOARD_FILE), { recursive: true });
-  fs.writeFileSync(LEADERBOARD_FILE, JSON.stringify(lb, null, 2), 'utf8');
+// the saved boards, with today's scores cleared once the date has changed
+function boards() {
+  if (leaderboard.date !== today()) leaderboard = { ...leaderboard, date: today(), scores: {} };
+  return leaderboard;
 }
-
-function recordDamage(uid, nickname, avatar, dmg) {
-  if (!uid || dmg <= 0) return;
-  let lb = readLeaderboard();
-  if (lb.dayKey !== dayKey()) {
-    lb = { dayKey: dayKey(), entries: {} };
-  }
-  const e = lb.entries[uid] || { nickname: nickname || 'Player', avatar: avatar || '', damage: 0 };
-  e.damage += dmg;
-  e.nickname = nickname || e.nickname;
-  e.avatar = avatar || e.avatar;
-  lb.entries[uid] = e;
-  writeLeaderboard(lb);
+// a player's entry on one board, created on first sight, with their latest name and picture
+function entry(board, { id, nickname, avatar }) {
+  board[id] ||= { points: 0, words: 0 };
+  return Object.assign(board[id], { nickname, avatar });
 }
-
-function topLeaderboard(n) {
-  const lb = readLeaderboard();
-  if (lb.dayKey !== dayKey()) return [];
-  return Object.entries(lb.entries)
-    .map(([uid, v]) => ({ uid, nickname: v.nickname, damage: v.damage, avatar: v.avatar }))
-    .sort((a, b) => b.damage - a.damage)
+function top(board, n = 10) {
+  return Object.entries(board)
+    .map(([id, s]) => ({ id, ...s }))
+    .sort((a, b) => b.points - a.points)
     .slice(0, n);
 }
+// test players (see /say below) never touch the saved leaderboards
+const isTest = (id) => id.startsWith('test-');
 
-function addMatchDamage(teamKey, uid, damage, nickname, avatar) {
-  if (!uid || damage <= 0) return;
-  const m = teamMatchDamage[teamKey];
-  const cur = m.get(uid) || { userId: uid, nickname, avatar, damage: 0 };
-  cur.damage += damage;
-  cur.nickname = nickname || cur.nickname;
-  cur.avatar = avatar || cur.avatar;
-  m.set(uid, cur);
-}
-
-function sumTeamMatchDamage(teamKey) {
-  let s = 0;
-  for (const [, v] of teamMatchDamage[teamKey]) {
-    s += v.damage || 0;
-  }
-  return Math.floor(s);
-}
-
-function teamMatchTotals() {
-  return {
-    red: sumTeamMatchDamage('red'),
-    blue: sumTeamMatchDamage('blue'),
-  };
-}
-
-function topTeamContributors(teamKey, n) {
-  const m = teamMatchDamage[teamKey];
-  return [...m.values()]
-    .sort((a, b) => b.damage - a.damage)
-    .slice(0, n)
-    .map((u) => ({
-      nickname: u.nickname || 'Player',
-      avatar: u.avatar || '',
-      damage: Math.floor(u.damage || 0),
-    }));
-}
-
-function hashTeam(uid) {
-  let h = 0;
-  const s = String(uid || 'anon');
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  return h % 2 === 0 ? 'red' : 'blue';
-}
-
-function getTeam(uid) {
-  if (!userTeams.has(uid)) userTeams.set(uid, hashTeam(uid));
-  return userTeams.get(uid);
-}
-
-function assignTeamFromChat(uid, text) {
-  const t = String(text || '').trim().toLowerCase();
-  if (t === '1' || t === 'red') {
-    userTeams.set(uid, 'red');
-    return true;
-  }
-  if (t === '2' || t === 'blue') {
-    userTeams.set(uid, 'blue');
-    return true;
-  }
-  return false;
-}
-
-function pickCaptain(teamKey) {
-  const m = teamSpend[teamKey];
-  let best = null;
-  for (const [, v] of m) {
-    if (!best || v.coins > best.coins) best = { ...v };
-  }
-  return best;
-}
-
-function updateCaptains() {
-  gameState.red.captain = pickCaptain('red');
-  gameState.blue.captain = pickCaptain('blue');
-}
-
-function addTeamSpend(teamKey, uid, coins, nickname, avatar) {
-  const m = teamSpend[teamKey];
-  const cur = m.get(uid) || { userId: uid, nickname, avatar, coins: 0 };
-  cur.coins += coins;
-  cur.nickname = nickname || cur.nickname;
-  cur.avatar = avatar || cur.avatar;
-  m.set(uid, cur);
-  updateCaptains();
-}
-
-function weightedMultiplier(giftDiamondTotal) {
-  const w = Math.min(1, giftDiamondTotal / 500);
-  const roll = Math.random();
-  const biasHigh = 0.15 + w * 0.55;
-  if (roll < 0.1 - w * 0.05) return 1;
-  if (roll < 0.28) return 2;
-  if (roll < 0.48 - w * 0.08) return 5;
-  if (roll < 0.72 - w * 0.1) return 10;
-  if (roll < 0.92 - w * 0.05 + biasHigh * 0.02) return 50;
-  return 100;
-}
-
-function shouldNearMiss(giftDiamondTotal) {
-  return giftDiamondTotal >= 40 && Math.random() < 0.38;
-}
-
-function rollSpin(giftDiamondTotal) {
-  const near = shouldNearMiss(giftDiamondTotal);
-  let finalM = weightedMultiplier(giftDiamondTotal);
-  if (near) {
-    const decoys = [100, 100, 50];
-    if (finalM >= 50) finalM = [5, 10][Math.floor(Math.random() * 2)];
-    return { finalMultiplier: finalM, nearMiss: true, decoys };
-  }
-  return { finalMultiplier: finalM, nearMiss: false, decoys: [] };
-}
-
-function rollSpinTiered(giftDiamondTotal) {
-  const spin1 = rollSpin(giftDiamondTotal);
-  let m1 = spin1.finalMultiplier;
-  let wheelType = 'standard';
-  if (giftDiamondTotal <= 1) {
-    wheelType = 'rose';
-  } else if (giftDiamondTotal >= 100) {
-    wheelType = 'wand';
-    m1 = Math.max(5, m1);
-  }
-  return { ...spin1, finalMultiplier: m1, wheelType };
-}
-
-function rollSecondSpin(giftDiamondTotal) {
-  return weightedMultiplier(giftDiamondTotal * 0.85);
-}
-
-function nowPowerMult() {
-  return Date.now() < powerBoost.activeUntil ? 2 : 1;
-}
-
-function isDoubleMultiplierRound() {
-  const t = Date.now();
-  if (t < doubleMultiplierUntil) return true;
-  const elapsed = t - gameState.gameStartedAt;
-  return elapsed >= matchDurationMs - 60_000;
-}
-
-function applyDamage(targetTower, damage, attacker) {
-  const key = targetTower === 'red' ? 'red' : 'blue';
-  const prev = gameState[key].hp;
-  const next = Math.max(0, prev - damage);
-  gameState[key].hp = next;
-  lastHitOnTower[key] = attacker;
-  return { prev, next, destroyed: prev > 0 && next <= 0 };
-}
-
-function flushLikes(io) {
-  if (pendingLikes <= 0) return;
-  const n = Math.min(pendingLikes, MAX_LIKES_PER_BATCH);
-  pendingLikes -= n;
-  powerBoost.progress = Math.min(POWER_THRESHOLD, powerBoost.progress + n * POWER_FILL_PER_LIKE);
-  io.emit('likeBurst', { count: n, powerProgress: powerBoost.progress });
-  maybeStartPowerMode(io);
-}
-
-function maybeStartPowerMode(io) {
-  if (powerBoost.progress < POWER_THRESHOLD) return;
-  if (Date.now() < powerBoost.activeUntil) return;
-  powerBoost.progress = 0;
-  powerBoost.activeUntil = Date.now() + POWER_DURATION_MS;
-  io.emit('powerMode', {
-    active: true,
-    until: powerBoost.activeUntil,
-    powerProgress: 0,
-  });
-}
-
-function forcePowerMode(io, durationMs) {
-  const d = durationMs || POWER_DURATION_MS;
-  powerBoost.progress = 0;
-  powerBoost.activeUntil = Date.now() + d;
-  io.emit('powerMode', {
-    active: true,
-    until: powerBoost.activeUntil,
-    powerProgress: 0,
-  });
-}
-
-function scheduleGameReset(io) {
-  if (postGameTimer) clearTimeout(postGameTimer);
-  postGameTimer = setTimeout(() => {
-    resetMatch(io);
-  }, POST_GAME_WAIT_MS);
-}
-
-function resetMatch(io) {
-  if (postGameTimer) {
-    clearTimeout(postGameTimer);
-    postGameTimer = null;
-  }
-  last60Announced = false;
-  suddenDeath = false;
-  suddenDeathAnnounced = false;
-  lastGiftTeam = null;
-  comboCount = 0;
-  gameState = {
-    red: { hp: 10000, maxHp: 10000, captain: null },
-    blue: { hp: 10000, maxHp: 10000, captain: null },
-    running: true,
-    winner: null,
-    gameStartedAt: Date.now(),
-  };
-  lastHitOnTower = { red: null, blue: null };
-  teamSpend.red.clear();
-  teamSpend.blue.clear();
-  teamMatchDamage.red.clear();
-  teamMatchDamage.blue.clear();
-  powerBoost = { progress: 0, activeUntil: 0 };
-  doubleMultiplierUntil = 0;
-  io.emit('gameReset', {
-    gameState,
-    powerBoost,
-    bonusPool,
-    suddenDeath,
-    matchDurationMs,
-    comboCount,
-    leaderboardTop: topLeaderboard(5),
-    gameStartedAt: gameState.gameStartedAt,
-    teamTop: {
-      red: topTeamContributors('red', 3),
-      blue: topTeamContributors('blue', 3),
-    },
-    teamTotals: teamMatchTotals(),
-  });
-}
-
-function broadcastState(io) {
-  io.emit('state', {
-    gameState,
-    powerBoost,
-    bonusPool,
-    suddenDeath,
-    comboCount,
-    matchDurationMs,
-    teamTop: {
-      red: topTeamContributors('red', 3),
-      blue: topTeamContributors('blue', 3),
-    },
-    teamTotals: teamMatchTotals(),
-  });
-}
-
-function extractUser(g) {
-  const u = g.user || g;
-  return {
-    userId: String(u.userId || u.user_id || u.uniqueId || ''),
-    uniqueId: String(u.uniqueId || u.unique_id || ''),
-    nickname: String(u.nickname || u.NickName || 'Player'),
-    avatar:
-      u.profilePictureUrl ||
-      u.profilePicture?.url?.[0] ||
-      u.profilePicture?.url ||
-      '',
-  };
-}
-
-function extractFollowerCount(raw) {
-  const u = raw.user || raw;
-  const n =
-    u.followerCount ??
-    u.follower_count ??
-    raw.followerCount ??
-    raw.viewerCount ??
-    raw.memberCount;
-  if (n == null) return null;
-  const v = Number(n);
-  return Number.isFinite(v) ? v : null;
-}
-
-function extractGiftMoney(g) {
-  if (g._mergedDiamonds != null) {
-    return Math.max(1, Math.floor(Number(g._mergedDiamonds)));
-  }
-  const repeat = Math.max(1, parseInt(g.repeatCount, 10) || 1);
-  let per = 1;
-  if (g.extendedGiftInfo && g.extendedGiftInfo.diamond_count != null) {
-    per = Number(g.extendedGiftInfo.diamond_count) || 1;
-  } else if (g.giftDetails && g.giftDetails.diamondCount != null) {
-    per = Number(g.giftDetails.diamondCount) || 1;
-  } else if (g.diamondCount != null) {
-    per = Number(g.diamondCount) || 1;
-  } else if (g.gift && g.gift.diamond_count != null) {
-    per = Number(g.gift.diamond_count) || 1;
-  }
-  return Math.max(1, Math.floor(per * repeat));
-}
-
-function queueGiftForBatch(raw, io) {
-  if (!gameState.running) return;
-  if (raw.repeatEnd === false) return;
-  giftBatchQueue.push(raw);
-  if (!giftBatchTimer) {
-    giftBatchTimer = setTimeout(() => {
-      giftBatchTimer = null;
-      flushGiftBatch(io);
-    }, GIFT_BATCH_MS);
-  }
-}
-
-function flushGiftBatch(io) {
-  if (giftBatchQueue.length === 0) return;
-  const batch = giftBatchQueue.splice(0, giftBatchQueue.length);
-  const byUser = new Map();
-  for (let i = 0; i < batch.length; i++) {
-    const raw = batch[i];
-    const user = extractUser(raw);
-    const uid = user.uniqueId || user.userId;
-    if (!uid) continue;
-    const diamonds = extractGiftMoney(raw);
-    if (!byUser.has(uid)) {
-      byUser.set(uid, { last: raw, sum: 0 });
-    }
-    const e = byUser.get(uid);
-    e.sum += diamonds;
-    e.last = raw;
-    e.user = user;
-  }
-  for (const [, v] of byUser) {
-    const merged = { ...v.last, _mergedDiamonds: v.sum };
-    processGiftInternal(merged, io);
-  }
-}
-
-function processGiftInternal(raw, io) {
-  if (!gameState.running) return;
-
-  const user = extractUser(raw);
-  const uid = user.uniqueId || user.userId;
-  if (!uid) return;
-
-  const now = Date.now();
-  const last = lastGiftAt.get(uid) || 0;
-  if (now - last < GIFT_MIN_INTERVAL_MS) return;
-  lastGiftAt.set(uid, now);
-
-  const giftDiamondTotal = extractGiftMoney(raw);
-  const team = getTeam(uid);
-  const targetTower = team === 'red' ? 'blue' : 'red';
-
-  if (lastGiftTeam === team) {
-    comboCount += 1;
-  } else {
-    comboCount = 1;
-    lastGiftTeam = team;
-  }
-  const comboActive = comboCount >= COMBO_CHAIN_THRESHOLD;
-  const comboMult = comboActive ? COMBO_DAMAGE_BONUS : 1;
-
-  userLifetimeGifts.set(uid, (userLifetimeGifts.get(uid) || 0) + giftDiamondTotal);
-
-  bonusPool += Math.floor(giftDiamondTotal * BONUS_POOL_RATE);
-
-  const spin1 = rollSpinTiered(giftDiamondTotal);
-  let m1 = spin1.finalMultiplier;
-  let m2 = 1;
-  const doubleBonus = isDoubleMultiplierRound();
-  if (doubleBonus) {
-    m2 = rollSecondSpin(giftDiamondTotal);
-  }
-
-  const powerMult = nowPowerMult();
-  const sdMult = suddenDeath ? SUDDEN_DEATH_DAMAGE_MULT : 1;
-  const base = giftDiamondTotal * DAMAGE_PER_DIAMOND;
-  let damage = Math.floor(base * m1 * m2 * powerMult * sdMult * comboMult);
-
-  const isCrit = Math.random() < CRIT_CHANCE;
-  if (isCrit) {
-    damage = Math.floor(damage * 2);
-  }
-  if (damage < 1) damage = 1;
-
-  const { destroyed } = applyDamage(targetTower, damage, {
-    ...user,
-    team,
-    targetTower,
-    multiplier: m1 * m2,
-  });
-
-  addTeamSpend(team, uid, giftDiamondTotal * (m1 * m2), user.nickname, user.avatar);
-  addMatchDamage(team, uid, damage, user.nickname, user.avatar);
-  recordDamage(uid, user.nickname, user.avatar, damage);
-
-  powerBoost.progress = Math.min(
-    POWER_THRESHOLD,
-    powerBoost.progress + Math.min(25, giftDiamondTotal * 0.05 + POWER_FILL_SMALL_GIFT)
-  );
-  maybeStartPowerMode(io);
-
-  const totalMult = m1 * m2;
-  const targetLabel = targetTower === 'red' ? 'RED' : 'BLUE';
-  const showKillFeed =
-    damage >= KILL_FEED_MIN_DAMAGE ||
-    totalMult >= KILL_FEED_MIN_MULT ||
-    (!!isCrit && damage >= 500);
-
-  const strikePayload = {
-    user,
-    team,
-    targetTower,
-    giftDiamondTotal,
-    multiplier1: m1,
-    multiplier2: m2,
-    totalMultiplier: totalMult,
-    nearMiss: spin1.nearMiss,
-    nearMissDecoys: spin1.decoys,
-    bonusDropBuckets: BONUS_DROP_BUCKETS,
-    damage,
-    powerModeActive: Date.now() < powerBoost.activeUntil,
-    doubleBonus,
-    powerMult,
-    suddenDeath,
-    suddenDeathMult: sdMult,
-    comboCount,
-    comboActive,
-    comboMult,
-    isCrit,
-    wheelType: spin1.wheelType,
-    bonusPool,
-    gameState: JSON.parse(JSON.stringify(gameState)),
-    caption: `${user.nickname} - thanks, your support has been recorded`,
-    teamTop: {
-      red: topTeamContributors('red', 3),
-      blue: topTeamContributors('blue', 3),
-    },
-    teamTotals: teamMatchTotals(),
-  };
-  if (showKillFeed) {
-    strikePayload.killFeed = {
-      nickname: user.nickname || 'Player',
-      targetTower,
-      targetLabel,
-      damage,
-      mult: totalMult,
-      isCrit,
-    };
-  }
-  io.emit('giftStrike', strikePayload);
-
-  io.emit('soldier', {
-    team,
-    user: { ...user, team, nickname: user.nickname },
-    fromGift: true,
-  });
-
-  if (totalMult >= 50) {
-    io.emit('spiker', {
-      lines: [
-        `${user.nickname} - thank you, that was strong support.`,
-      ],
-      shake: true,
-    });
-  }
-
-  broadcastState(io);
-
-  if (destroyed) {
-    const winTeam = targetTower === 'blue' ? 'red' : 'blue';
-    const mvp = lastHitOnTower[targetTower];
-    gameState.running = false;
-    gameState.winner = winTeam;
-
-    const jpAmount = Math.floor(bonusPool);
-    bonusPool = 0;
-    io.emit('bonusPoolWin', {
-      amount: jpAmount,
-      winner: mvp,
-      mvp,
-      winTeam,
-    });
-
-    io.emit('gameOver', {
-      winner: winTeam,
-      destroyedTower: targetTower,
-      mvp,
-      gameState: JSON.parse(JSON.stringify(gameState)),
-      bonusPoolAmount: jpAmount,
-    });
-    scheduleGameReset(io);
-  }
-}
-
-function handleMemberJoin(raw, io) {
-  const user = extractUser(raw);
-  const uid = user.uniqueId || user.userId;
-  if (!uid) return;
-  const now = Date.now();
-  const prev = lastWelcomeAt.get(uid) || 0;
-  if (now - prev < WELCOME_COOLDOWN_MS) return;
-  lastWelcomeAt.set(uid, now);
-
-  const followers = extractFollowerCount(raw);
-  const sessionD = userLifetimeGifts.get(uid) || 0;
-  const isVip =
-    sessionD >= VIP_SESSION_DIAMONDS ||
-    (followers != null && followers >= VIP_FOLLOWER_MIN);
-  const team = getTeam(uid);
-
-  io.emit('viewerJoin', {
-    user,
-    team,
-    vip: isVip,
-    followers,
-    sessionDiamonds: sessionD,
-  });
-  io.emit('viewerJoinEffect', {
-    uniqueId: uid,
-    nickname: user.nickname,
-    profilePictureUrl: user.avatar || '',
-    vip: isVip,
-  });
-
-  io.emit('teamPick', { user, team });
-  if (AUTO_JOIN_SOLDIER_ENABLED) {
-    io.emit('soldier', {
-      team,
-      user: { ...user, team, nickname: user.nickname },
-      autoJoin: true,
-    });
-  }
-}
-
-function handleRoomUserSeq(raw, io) {
-  const n = raw.viewerCount ?? raw.totalUser ?? raw.total;
-  if (n != null && Number.isFinite(Number(n))) {
-    io.emit('viewerCount', { count: Number(n) });
-  }
-}
-
-function handleChat(raw, io) {
-  const user = extractUser(raw);
-  const uid = user.uniqueId || user.userId;
-  if (!uid) return;
-  const comment = String(raw.comment || raw.text || '').trim();
-  assignTeamFromChat(uid, comment);
-
-  const t = comment.toLowerCase();
-  if (t === '1' || t === '2' || t === 'red' || t === 'blue') {
-    io.emit('teamPick', { user, team: getTeam(uid) });
-  }
-
-  const spawn =
-    t === '1' ||
-    t === 'red';
-  const spawnB = t === '2' || t === 'blue';
-
-  if (spawn) {
-    io.emit('soldier', {
-      team: 'red',
-      user: { ...user, team: 'red', nickname: user.nickname },
-    });
-  } else if (spawnB) {
-    io.emit('soldier', {
-      team: 'blue',
-      user: { ...user, team: 'blue', nickname: user.nickname },
-    });
-  }
-}
-
-function connectTikTok(io) {
-  if (reconnectTimer) {
-    clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-  }
-
-  if (tiktokConn) {
-    try {
-      tiktokConn.disconnect();
-    } catch (_) {}
-    tiktokConn = null;
-  }
-
-  if (!TIKTOK_USERNAME) {
-    const msg =
-      'TIKTOK_USERNAME is empty. Check the environment variable or the default username in server.js.';
-    console.error('[TikTok]', msg);
-    io.emit('tiktokStatus', { ok: false, msg });
-    return;
-  }
-
-  const conn = new WebcastPushConnection(TIKTOK_USERNAME, {
-    enableExtendedGiftInfo: true,
-    enableWebsocketUpgrade: true,
-    requestPollingIntervalMs: 1000,
-  });
-
-  const roomArg = TIKTOK_ROOM_ID ? TIKTOK_ROOM_ID : undefined;
-
-  conn
-    .connect(roomArg)
-    .then(() => {
-      io.emit('tiktokStatus', { ok: true, msg: 'TikTok live connection is ready.' });
-    })
-    .catch((err) => {
-      const text = String(err && err.message ? err.message : err);
-      const hint =
-        /user_not_found|19881007/i.test(text)
-          ? ' Check the username (without @) and make sure the livestream is active. If needed, try TIKTOK_ROOM_ID.'
-          : '';
-      io.emit('tiktokStatus', {
-        ok: false,
-        msg: text + hint,
-      });
-      const delay = /user_not_found|19881007|YOUR_TIKTOK/i.test(text) ? 60_000 : 5000;
-      reconnectTimer = setTimeout(() => connectTikTok(io), delay);
-    });
-
-  conn.on('gift', (p) => queueGiftForBatch(p, io));
-
-  conn.on('chat', (p) => handleChat(p, io));
-
-  conn.on('member', (p) => handleMemberJoin(p, io));
-
-  conn.on('roomUser', (p) => handleRoomUserSeq(p, io));
-
-  conn.on('like', (p) => {
-    const total = p.totalLikeCount != null ? Number(p.totalLikeCount) : null;
-    if (total == null || !Number.isFinite(total)) {
-      pendingLikes += 1;
-    } else {
-      const delta = Math.max(0, total - lastLikeCount);
-      lastLikeCount = total;
-      pendingLikes += Math.max(1, delta);
-    }
-    if (!likeBatchTimer) {
-      likeBatchTimer = setTimeout(() => {
-        likeBatchTimer = null;
-        flushLikes(io);
-      }, LIKE_BATCH_MS);
-    }
-  });
-
-  conn.on('streamEnd', () => {
-    io.emit('tiktokStatus', { ok: false, msg: 'Stream ended. Reconnecting...' });
-    reconnectTimer = setTimeout(() => connectTikTok(io), 8000);
-  });
-
-  conn.on('error', (err) => {
-    io.emit('tiktokStatus', {
-      ok: false,
-      msg: `Error: ${String(err && err.message ? err.message : err)}`,
-    });
-  });
-
-  tiktokConn = conn;
-}
-
-function spikerTick(io) {
-  const r = gameState.red.hp / gameState.red.maxHp;
-  const b = gameState.blue.hp / gameState.blue.maxHp;
-  const msgs = [];
-
-  if (r < 0.5 && b > r) {
-    msgs.push('Red team is behind, blue is ahead.');
-  } else if (b < 0.5 && r > b) {
-    msgs.push('Blue team is behind, red is ahead.');
-  }
-
-  if (b < 0.1) {
-    msgs.push('Blue tower is weak - send team support.');
-  }
-  if (r < 0.1) {
-    msgs.push('Red tower is weak - send team support.');
-  }
-
-  if (msgs.length === 0) {
-    const pool = [
-      'Red and blue interactive show - join your team.',
-      'When the chain fills, your team gets extra power.',
-      'Power bar is filling - support with likes.',
-    ];
-    msgs.push(pool[Math.floor(Math.random() * pool.length)]);
-  }
-
-  io.emit('spiker', {
-    lines: msgs,
-    shake: true,
-    doubleMultiplierUntil,
-  });
-}
-
+// ---------- Game state ----------
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, {
-  cors: { origin: '*' },
-});
-
-app.use(express.json({ limit: '32kb' }));
+const io = new Server(server);
 app.use(express.static(path.join(__dirname, 'public')));
+app.use('/audio', express.static(path.join(__dirname, 'audio')));
 
-app.get('/', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
+let state = 'idle'; // playing | results | countdown
+let tiles = [];
+let solutions = new Map();
+let claimed = new Map();
+let roundScores = new Map();
+let timeLeft = 0;
+let tick = null;
+let lastRoundEnd = null;
+let resultsAt = 0; // lets an overlay that reloads mid-results join at the right point
+let countdownLeft = 0;
 
-app.get('/admin', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'admin.html'));
-});
-
-app.get('/api/leaderboard', (req, res) => {
-  res.json({ ok: true, top: topLeaderboard(10), dayKey: dayKey() });
-});
-
-function adminAuth(req) {
-  const h = req.headers.authorization || '';
-  const tok = h.startsWith('Bearer ') ? h.slice(7) : req.body?.token;
-  return tok === ADMIN_TOKEN;
+function boardPayload() {
+  return {
+    tiles,
+    totalWords: solutions.size,
+    foundWords: claimed.size,
+    timeLeft,
+    roundSeconds: ROUND_SECONDS,
+    leaderboard: top(boards().scores),
+  };
 }
 
-app.post('/admin/api', (req, res) => {
-  if (!adminAuth(req)) {
-    return res.status(403).json({ ok: false, error: 'Unauthorized' });
+function startRound() {
+  let attempts = 0;
+  do {
+    tiles = buildBoard();
+    solutions = solve(tiles);
+    attempts++;
+  } while (solutions.size < MIN_WORDS && attempts < 500);
+  claimed = new Map();
+  roundScores = new Map();
+  timeLeft = ROUND_SECONDS;
+  state = 'playing';
+  console.log(`New round: ${solutions.size} words (${attempts} boards tried)`);
+  io.emit('board', boardPayload());
+
+  clearInterval(tick);
+  tick = setInterval(() => {
+    timeLeft--;
+    io.emit('timer', { timeLeft });
+    if (timeLeft <= 0) {
+      clearInterval(tick);
+      endRound();
+    }
+  }, 1000);
+}
+
+function endRound() {
+  state = 'results';
+  const topScorers = [...roundScores.values()].sort((a, b) => b.points - a.points).slice(0, 5);
+  const missed = [...solutions.keys()]
+    .filter((w) => !claimed.has(w))
+    .sort((a, b) => b.length - a.length || a.localeCompare(b))
+    .slice(0, 80)
+    .map((word) => ({ word, path: solutions.get(word) }));
+  // whoever takes 1st on the podium wins the game (a tie goes to whoever scored first)
+  const winner = topScorers[0];
+  if (winner && !isTest(winner.id)) {
+    const stats = entry(boards().allTime, winner);
+    stats.wins = (stats.wins || 0) + 1;
+    saveLeaderboard();
   }
-  const action = req.body && req.body.action;
-  try {
-    if (action === 'extendMatch') {
-      const ms = Number(req.body.ms) || 60_000;
-      matchDurationMs = Math.max(60_000, matchDurationMs + ms);
-      io.emit('matchConfig', { matchDurationMs });
-      return res.json({ ok: true, matchDurationMs });
+  lastRoundEnd = {
+    topScorers,
+    missed,
+    allTime: top(boards().allTime),
+    duration: RESULTS_SECONDS,
+    missedSeconds: MISSED_SECONDS,
+    podiumSeconds: PODIUM_SECONDS,
+  };
+  resultsAt = Date.now();
+  io.emit('roundEnd', lastRoundEnd);
+  setTimeout(() => {
+    state = 'countdown';
+    let n = COUNTDOWN_SECONDS;
+    countdownLeft = n;
+    io.emit('countdown', { seconds: n });
+    const cd = setInterval(() => {
+      n--;
+      countdownLeft = n;
+      if (n > 0) {
+        io.emit('countdown', { seconds: n });
+      } else {
+        clearInterval(cd);
+        startRound();
+      }
+    }, 1000);
+  }, RESULTS_SECONDS * 1000);
+}
+
+function handleComment({ userId, uniqueId, nickname, profilePictureUrl, comment }) {
+  if (state !== 'playing' || typeof comment !== 'string') return;
+  const word = comment.toLowerCase().replace(/[^a-z]/g, '');
+  if (!solutions.has(word) || claimed.has(word)) return;
+
+  const id = String(userId || uniqueId || nickname);
+  const multiplier = 1 + bonusCount(solutions.get(word));
+  // longer words pay more per letter: 10, then 12 from 7 letters, then 15 from 10
+  const perLetter = word.length >= 10 ? 15 : word.length >= 7 ? 12 : 10;
+  const points = word.length * perLetter * multiplier;
+  const user = { id, uniqueId, nickname: nickname || uniqueId, avatar: profilePictureUrl || '' };
+  claimed.set(word, { word, points, nickname: user.nickname, avatar: user.avatar, path: solutions.get(word) });
+  const rs = roundScores.get(id) || { ...user, points: 0, words: 0 };
+  rs.points += points;
+  rs.words++;
+  roundScores.set(id, rs);
+
+  if (!isTest(id)) {
+    const { scores, allTime } = boards();
+    for (const board of [scores, allTime]) {
+      const stats = entry(board, user);
+      stats.points += points;
+      stats.words++;
     }
-    if (action === 'spawnBot') {
-      const team = req.body.team === 'blue' ? 'blue' : 'red';
-      const nickname = String(req.body.name || 'Support Bot').slice(0, 24);
-      io.emit('soldier', {
-        team,
-        user: {
-          nickname,
-          uniqueId: 'bot_' + Date.now(),
-          avatar: '',
-          team,
-        },
-        fromGift: false,
-        bot: true,
-      });
-      return res.json({ ok: true });
-    }
-    if (action === 'powerMode') {
-      const ms = Number(req.body.ms) || POWER_DURATION_MS;
-      forcePowerMode(io, ms);
-      return res.json({ ok: true, until: powerBoost.activeUntil });
-    }
-    if (action === 'suddenDeath') {
-      suddenDeath = true;
-      io.emit('suddenDeath', { active: true, damageMult: SUDDEN_DEATH_DAMAGE_MULT });
-      return res.json({ ok: true });
-    }
-    return res.status(400).json({ ok: false, error: 'Unknown action' });
-  } catch (e) {
-    return res.status(500).json({ ok: false, error: String(e.message || e) });
+    saveLeaderboard();
   }
-});
+
+  io.emit('wordClaimed', {
+    word,
+    points,
+    multiplier,
+    nickname: user.nickname,
+    avatar: user.avatar,
+    path: solutions.get(word),
+    foundWords: claimed.size,
+    totalWords: solutions.size,
+    leaderboard: top(boards().scores),
+  });
+}
+
+// Local testing only (run with TEST_MODE=1):
+//   /say?word=planet&nick=Mia   claim one word as a fake player
+//   /say?auto=40                claim 40 random unclaimed words, one every 0.3s
+if (process.env.TEST_MODE) {
+  const fakeNames = ['Mia', 'andre', 'sam_plays', 'Jo', 'luna.k', 'WordWizard99', 'Kai'];
+  app.get('/say', (req, res) => {
+    const words = req.query.auto
+      ? [...solutions.keys()].filter((w) => !claimed.has(w)).sort(() => Math.random() - 0.5).slice(0, Number(req.query.auto))
+      : [String(req.query.word || '')];
+    words.forEach((word, i) => {
+      const nickname = req.query.nick || fakeNames[Math.floor(Math.random() * fakeNames.length)];
+      setTimeout(() => handleComment({ userId: `test-${nickname}`, nickname, comment: word }), i * 300);
+    });
+    res.send(`${words.length} word(s) queued (state=${state})`);
+  });
+}
 
 io.on('connection', (socket) => {
-  socket.emit('init', {
-    gameState: JSON.parse(JSON.stringify(gameState)),
-    powerBoost,
-    doubleMultiplierUntil,
-    matchDurationMs,
-    gameStartedAt: gameState.gameStartedAt,
-    bonusPool,
-    suddenDeath,
-    comboCount,
-    leaderboardTop: topLeaderboard(5),
-    teamTop: {
-      red: topTeamContributors('red', 3),
-      blue: topTeamContributors('blue', 3),
-    },
-    teamTotals: teamMatchTotals(),
-  });
-
-  socket.emit('tiktokStatus', {
-    ok: tiktokConn != null,
-    msg: tiktokConn ? 'Connected.' : 'Connecting...',
+  socket.emit('syncState', {
+    state,
+    ...boardPayload(),
+    claimed: [...claimed.values()],
+    roundEnd: state === 'results' ? { ...lastRoundEnd, elapsed: (Date.now() - resultsAt) / 1000 } : null,
+    countdown: state === 'countdown' ? countdownLeft : null,
   });
 });
 
-setInterval(() => spikerTick(io), SPIKER_INTERVAL_MS);
-
-setInterval(() => flushLikes(io), 200);
-
-setInterval(() => {
-  if (!gameState.running) return;
-  const left = matchDurationMs - (Date.now() - gameState.gameStartedAt);
-  if (left <= 60_000 && left > 0 && !last60Announced) {
-    last60Announced = true;
-    doubleMultiplierUntil = Date.now() + 60_000;
-    io.emit('spiker', {
-      lines: ['Final 60 seconds - support applies in two steps.'],
-      shake: true,
-      doubleMultiplierUntil,
+// ---------- TikTok ----------
+function connectTikTok() {
+  const username = process.env.TIKTOK_USERNAME;
+  if (!username) {
+    console.warn('TIKTOK_USERNAME not set; running offline');
+    return;
+  }
+  try {
+    const options = {};
+    if (process.env.EULER_API_KEY) options.signApiKey = process.env.EULER_API_KEY;
+    const conn = new TikTokLiveConnection(username, options);
+    conn.on(WebcastEvent.CHAT, (d) => {
+      const u = d.user || {};
+      const pic = u.avatarThumb || u.avatarMedium || u.avatarLarge;
+      const comment = d.comment ?? d.content ?? '';
+      if (process.env.DEBUG_CHAT) console.log(`[chat] ${u.nickname || u.uniqueId}: ${comment} (state=${state})`);
+      handleComment({
+        userId: u.userId ?? u.idStr,
+        uniqueId: u.uniqueId ?? u.displayId,
+        nickname: u.nickname,
+        profilePictureUrl: pic?.urlList?.[0] || pic?.urls?.[0] || u.profilePictureUrl || '',
+        comment,
+      });
     });
+    // keeps trying until the LIVE is up, so the game can be started before going LIVE,
+    // and goes back to trying when the connection drops or the LIVE ends
+    let retry = null;
+    const connectIn = (ms) => {
+      clearTimeout(retry);
+      retry = setTimeout(connect, ms);
+    };
+    const connect = () => {
+      if (conn.isConnected || conn.isConnecting) return;
+      conn.connect()
+        .then((s) => console.log(`Connected to TikTok room ${s.roomId}`))
+        .catch((e) => {
+          // a rate limit says how long to hold off
+          const wait = Math.max(RETRY_SECONDS * 1000, e?.retryAfter || 0);
+          console.warn(`Not connected to @${username} yet: ${e?.message || e} (trying again in ${Math.round(wait / 1000)}s)`);
+          connectIn(wait);
+        });
+    };
+    conn.on(ControlEvent.DISCONNECTED, () => {
+      console.warn('TikTok disconnected');
+      connectIn(5000);
+    });
+    // failed attempts are already reported above; this is for trouble while connected
+    conn.on(ControlEvent.ERROR, (e) => {
+      if (conn.isConnected) console.error('TikTok error:', e?.info || e?.exception?.message || e?.message || e);
+    });
+    connect();
+  } catch (e) {
+    console.error('TikTok setup failed (running offline):', e?.message || e);
   }
-}, 2000);
+}
 
-setInterval(() => {
-  if (!gameState.running || suddenDeath) return;
-  const elapsed = Date.now() - gameState.gameStartedAt;
-  if (elapsed < matchDurationMs) return;
-  if (gameState.red.hp <= 0 || gameState.blue.hp <= 0) return;
-  if (suddenDeathAnnounced) return;
-  suddenDeath = true;
-  suddenDeathAnnounced = true;
-  io.emit('suddenDeath', { active: true, damageMult: SUDDEN_DEATH_DAMAGE_MULT });
-  io.emit('spiker', {
-    lines: ['Time is up - final round, game pace increased.'],
-    shake: true,
-  });
-  broadcastState(io);
-}, 2000);
-
+// ---------- Start ----------
+await loadWords();
 server.listen(PORT, () => {
-  console.log(`Tower battle server running at http://localhost:${PORT}`);
-  console.log(`Admin panel: http://localhost:${PORT}/admin (token: ADMIN_TOKEN from env or admindev)`);
-  if (TIKTOK_USERNAME) {
-    console.log(
-      `[TikTok] Account to connect: @${TIKTOK_USERNAME}` +
-        (TIKTOK_ROOM_ID ? ` (sabit room_id: ${TIKTOK_ROOM_ID.slice(0, 10)}…)` : '')
-    );
-  }
-  connectTikTok(io);
+  console.log(`Server on http://localhost:${PORT}`);
+  connectTikTok();
+  startRound();
 });

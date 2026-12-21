@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Letterally Test Panel</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #12082b; color: #eee; margin: 0; padding: 16px; }
+  h1 { margin: 0 0 8px; font-size: 20px; }
+  .row { display: flex; gap: 24px; flex-wrap: wrap; }
+  .card { background: #1f1245; border: 1px solid #4b2fa0; border-radius: 10px; padding: 12px; }
+  #status { font-weight: bold; }
+  #timer { font-size: 40px; color: #00f0ff; font-variant-numeric: tabular-nums; }
+  svg { background: #0a0222; border-radius: 8px; }
+  polygon { fill: #2a1670; stroke: #00f0ff; stroke-width: 2; }
+  polygon.found { fill: #a01b88; }
+  text { fill: #fff; font: bold 26px Arial; text-anchor: middle; dominant-baseline: central; }
+  ul { list-style: none; padding: 0; margin: 0; max-height: 420px; overflow: auto; }
+  li { padding: 3px 0; border-bottom: 1px solid #33206b; }
+  li.long { color: #ffd700; font-weight: bold; }
+  pre { max-height: 200px; overflow: auto; font-size: 12px; margin: 0; }
+</style>
+</head>
+<body>
+<h1>Letterally Test Panel</h1>
+<div class="row">
+  <div class="card">
+    <div>Connection: <span id="status">connecting...</span> | Phase: <span id="phase">-</span></div>
+    <div id="timer">--</div>
+    <div>Words: <b id="found">0</b> / <b id="total">0</b></div>
+    <svg id="board" width="460" height="440" viewBox="-230 -220 460 440"></svg>
+  </div>
+  <div class="card" style="min-width:300px">
+    <b>Found words</b>
+    <ul id="words"></ul>
+  </div>
+  <div class="card" style="min-width:300px">
+    <b>Daily leaderboard</b>
+    <ol id="lb"></ol>
+    <b>Event log</b>
+    <pre id="log"></pre>
+  </div>
+</div>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket = io();
+const $ = (id) => document.getElementById(id);
+const H = 32, SQ3 = Math.sqrt(3);
+const NS = 'http://www.w3.org/2000/svg';
+let tileEls = new Map();
+
+function log(msg) {
+  const el = $('log');
+  el.textContent = `${new Date().toLocaleTimeString()} ${msg}\n` + el.textContent;
+}
+
+function px(q, r) { return { x: H * SQ3 * (q + r / 2), y: H * 1.5 * r }; }
+
+function renderBoard(tiles) {
+  const svg = $('board');
+  svg.innerHTML = '';
+  tileEls = new Map();
+  const R = H - 2;
+  for (const t of tiles) {
+    const { x, y } = px(t.q, t.r);
+    const g = document.createElementNS(NS, 'g');
+    const poly = document.createElementNS(NS, 'polygon');
+    const pts = [];
+    for (let i = 0; i < 6; i++) {
+      const a = Math.PI / 180 * (60 * i - 30);
+      pts.push(`${x + R * Math.cos(a)},${y + R * Math.sin(a)}`);
+    }
+    poly.setAttribute('points', pts.join(' '));
+    const tx = document.createElementNS(NS, 'text');
+    tx.setAttribute('x', x);
+    tx.setAttribute('y', y);
+    tx.textContent = t.letter.toUpperCase();
+    g.append(poly, tx);
+    svg.appendChild(g);
+    tileEls.set(`${t.q},${t.r}`, poly);
+  }
+}
+
+function renderLeaderboard(lb) {
+  $('lb').innerHTML = '';
+  for (const p of lb || []) {
+    const li = document.createElement('li');
+    li.textContent = `${p.nickname} - ${p.points}`;
+    $('lb').appendChild(li);
+  }
+}
+
+function addWord(w) {
+  const li = document.createElement('li');
+  if (w.word.length >= 7) li.className = 'long';
+  li.textContent = `${w.word} (+${w.points}) by ${w.nickname}`;
+  $('words').prepend(li);
+}
+
+function flash(path) {
+  for (const c of path) tileEls.get(`${c.q},${c.r}`)?.classList.add('found');
+  setTimeout(() => { for (const p of tileEls.values()) p.classList.remove('found'); }, 1200);
+}
+
+function load(d) {
+  renderBoard(d.tiles);
+  $('words').innerHTML = '';
+  $('found').textContent = d.foundWords;
+  $('total').textContent = d.totalWords;
+  $('timer').textContent = d.timeLeft;
+  renderLeaderboard(d.leaderboard);
+}
+
+socket.on('connect', () => { $('status').textContent = 'connected'; });
+socket.on('disconnect', () => { $('status').textContent = 'disconnected'; });
+
+socket.on('syncState', (d) => {
+  $('phase').textContent = d.state;
+  load(d);
+  (d.claimed || []).forEach(addWord);
+  log(`syncState (${d.state}, ${d.tiles.length} tiles, ${d.claimed.length} claimed)`);
+});
+socket.on('board', (d) => {
+  $('phase').textContent = 'playing';
+  load(d);
+  log(`board: ${d.tiles.length} tiles, ${d.totalWords} words`);
+});
+socket.on('timer', ({ timeLeft }) => { $('timer').textContent = timeLeft; });
+socket.on('wordClaimed', (d) => {
+  addWord(d);
+  $('found').textContent = d.foundWords;
+  $('total').textContent = d.totalWords;
+  renderLeaderboard(d.leaderboard);
+  flash(d.path);
+  log(`wordClaimed: ${d.word} by ${d.nickname} +${d.points}`);
+});
+socket.on('roundEnd', (d) => {
+  $('phase').textContent = 'results';
+  log(`roundEnd: ${d.topScorers.length} scorers, missed: ${d.missed.map((m) => m.word).join(', ')}`);
+});
+socket.on('countdown', (d) => {
+  $('phase').textContent = 'countdown';
+  $('timer').textContent = d.seconds;
+  log(`countdown: ${d.seconds}`);
+});
+</script>
+</body>
+</html>

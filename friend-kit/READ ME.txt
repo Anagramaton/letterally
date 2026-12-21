@@ -1,0 +1,29 @@
+LETTERALLY - how to run it
+You need a 64-bit Windows 10 or 11 PC. Nothing to install.
+
+1. Right-click the zip, choose "Extract All", and put the folder somewhere
+   you can find it again.
+
+2. Open the folder and double-click "Start Letterally".
+   - If Windows says it protected your PC, click "More info", then "Run anyway".
+   - If Windows Firewall asks about Node.js, either answer is fine.
+
+3. The first time, type your TikTok username and press Enter.
+
+4. Open http://localhost:3000 in your web browser. Click the game once to
+   turn on the music and sounds. Then put it on your stream the way you would
+   any web page. If you're not sure how, ask me how mine is set up.
+   To mute or unmute, press M, or click the speaker in the top right corner
+   (it shows when your mouse is over the game).
+
+5. Go LIVE. The game finds your LIVE by itself (it checks every 30 seconds).
+
+Keep the black window open while you stream. Close it to stop the game.
+Stay on camera or mic while it runs: TikTok can restrict unattended LIVEs.
+
+CHANGING THE USERNAME
+Delete the file named ".env" in the folder, then start the game again.
+
+GETTING A NEW VERSION
+Extract the new zip, then copy the "data" folder from your old one into it.
+That folder holds your leaderboard.

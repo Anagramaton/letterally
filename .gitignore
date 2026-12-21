@@ -1,4 +1,6 @@
 node_modules/
 data/leaderboard.json
+.env
+dist/
 .DS_Store
 npm-debug.log*

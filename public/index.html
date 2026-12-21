@@ -1,109 +1,935 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Red vs Blue — Interactive team game</title>
-  <link rel="stylesheet" href="/style.css" />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Letterally Overlay</title>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div id="viewport">
-    <div id="stage">
-      <canvas id="gameCanvas" aria-hidden="true"></canvas>
-      <div id="critFlash" aria-hidden="true"></div>
-      <div id="powerOverlay"></div>
-      <div id="suddenDeathOverlay" aria-hidden="true"></div>
-      <div id="bonusPoolCelebration" aria-hidden="true">
-        <div id="bonusPoolCelebrationInner"></div>
-      </div>
-      <div id="vipBanner" aria-hidden="true"></div>
-      <div id="leaderboardPanel" aria-hidden="true">
-        <div id="leaderboardTitle">DAILY LEADERS</div>
-        <ol id="leaderboardList"></ol>
-      </div>
+<div id="stage">
+  <div id="words-grid"></div>
 
-      <div id="killFeed" aria-live="polite" aria-label="Latest major support actions"></div>
+  <div id="board-wrap">
+    <svg id="board" viewBox="0 0 1080 760" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="hexGold" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#f7e3a6"/>
+          <stop offset="30%" stop-color="#c8964a"/>
+          <stop offset="50%" stop-color="#fff0c0"/>
+          <stop offset="75%" stop-color="#b07a34"/>
+          <stop offset="100%" stop-color="#e8c27a"/>
+        </linearGradient>
+        <radialGradient id="hexJade" cx="40%" cy="30%" r="90%">
+          <stop offset="0%" stop-color="#2bbd9c"/>
+          <stop offset="100%" stop-color="#05443a"/>
+        </radialGradient>
+        <radialGradient id="hexTeal" cx="40%" cy="30%" r="90%">
+          <stop offset="0%" stop-color="#17413f"/>
+          <stop offset="100%" stop-color="#0a1d20"/>
+        </radialGradient>
+        <radialGradient id="hexChar" cx="40%" cy="30%" r="90%">
+          <stop offset="0%" stop-color="#232d31"/>
+          <stop offset="100%" stop-color="#0c1315"/>
+        </radialGradient>
+        <radialGradient id="hexIvory" cx="40%" cy="30%" r="90%">
+          <stop offset="0%" stop-color="#fffaf0"/>
+          <stop offset="100%" stop-color="#e6dcc8"/>
+        </radialGradient>
+        <radialGradient id="hexOxblood" cx="40%" cy="30%" r="90%">
+          <stop offset="0%" stop-color="#4a2218"/>
+          <stop offset="100%" stop-color="#1f0d0a"/>
+        </radialGradient>
+        <radialGradient id="hexMagenta" cx="40%" cy="30%" r="90%">
+          <stop offset="0%" stop-color="#ff5ad1"/>
+          <stop offset="100%" stop-color="#8a0a6b"/>
+        </radialGradient>
+        <radialGradient id="hexCobalt" cx="40%" cy="30%" r="90%">
+          <stop offset="0%" stop-color="#5a8cff"/>
+          <stop offset="100%" stop-color="#1b1f9c"/>
+        </radialGradient>
+        <linearGradient id="trailGrad" gradientUnits="userSpaceOnUse" x1="140" y1="0" x2="940" y2="0">
+          <stop offset="0%" stop-color="#7fe0c4"/>
+          <stop offset="100%" stop-color="#d9824f"/>
+        </linearGradient>
+      </defs>
+      <path id="bar-track" d="M330 16H750L960 380L750 744H330L120 380Z"/>
+      <path id="bar-fill" pathLength="100" d="M330 16H750L960 380L750 744H330L120 380Z"/>
+      <g id="tiles"></g>
+      <g id="trail"></g>
+      <text id="tick" x="330" y="16"></text>
+      <g id="fuse">
+        <circle id="spark" r="40"/>
+        <text id="seconds">90</text>
+      </g>
+      <text id="counter" x="540" y="16"><tspan id="found">0</tspan> / <tspan id="total">0</tspan></text>
+    </svg>
+  </div>
 
-      <div id="topHud" aria-label="Top information">
-        <div id="topHudRow">
-          <div id="hintPanel">
-            <div class="hint-line">👍 <strong>Likes</strong> fills the power bar; when full, short <strong>double effect</strong> (power mode).</div>
-            <div class="hint-line">💬 Type <span class="kbd">1</span> in chat for <strong>RED</strong>, type <span class="kbd">2</span> for <strong>BLUE</strong> support.</div>
-            <div class="hint-line hint-sub">🎁 When a gift arrives, a short thank-you panel appears and team support is applied · Team chain grants extra power when full · Match bonus score appears after the match ends</div>
-            <p class="legal-disclaimer">For entertainment and visual interaction only; no real-money gameplay or monetary reward promise.</p>
-          </div>
-          <div id="topHudMeta">
-            <div id="matchTimer" aria-live="polite">05:00</div>
-            <div id="viewerBadge" style="display: none"></div>
-          </div>
-        </div>
+  <div id="scoreboards">
+    <div><h3>THIS ROUND</h3><div class="score-window"><div id="live-scores"></div></div></div>
+    <div><h3>TODAY</h3><div class="score-window"><div id="daily-scores"></div></div></div>
+  </div>
 
-        <div id="bars">
-          <div class="bar-block bar-block-team" data-team="red">
-            <div class="bar-head">
-              <span class="bar-label">RED</span>
-              <div id="captainChipRed" class="captain-chip" title="Team captain"></div>
-            </div>
-            <div class="hp-bar"><div id="hpRed" class="hp-fill red" style="transform: scaleX(1)"></div></div>
-            <div class="mini-team-head"><span>TOP 3 · PUAN</span></div>
-            <ol class="mini-team-top" id="teamTopRed" title="Top point contributors this round"></ol>
-            <div class="team-total-row" id="teamTotalRed" aria-label="Red team total points"></div>
-          </div>
-          <div class="bar-block bar-block-team" data-team="blue">
-            <div class="bar-head">
-              <span class="bar-label">BLUE</span>
-              <div id="captainChipBlue" class="captain-chip" title="Team captain"></div>
-            </div>
-            <div class="hp-bar"><div id="hpBlue" class="hp-fill blue" style="transform: scaleX(1)"></div></div>
-            <div class="mini-team-head"><span>TOP 3 · PUAN</span></div>
-            <ol class="mini-team-top" id="teamTopBlue" title="Top point contributors this round"></ol>
-            <div class="team-total-row" id="teamTotalBlue" aria-label="Blue team total points"></div>
-          </div>
-          <div id="powerRow">
-            <div id="powerBar"><div id="powerFill"></div></div>
-            <div id="powerLabel">⚡ POWER BAR — LIKE &amp; LIVE INTERACTION</div>
-          </div>
-          <div class="stats-strip">
-            <div id="bonusPoolRow" class="stat-cell stat-cell-pool">
-              <div class="mini-label"><span class="pool-icon" aria-hidden="true">🏆</span> MATCH BONUS</div>
-              <div id="bonusPoolAmount" class="stat-value">0</div>
-              <div class="pool-hint">Score shown for standout supporters at match end</div>
-            </div>
-            <div id="comboRow" class="stat-cell">
-              <div class="mini-label">TEAM CHAIN</div>
-              <div id="comboBar"><div id="comboFill"></div></div>
-              <div id="comboLabel">0 / 5</div>
-            </div>
-          </div>
-        </div>
-      </div>
+  <div id="nice"></div>
 
-      <div id="giftOverlay">
-        <canvas id="giftDropCanvas"></canvas>
-        <div id="giftCaption"></div>
-      </div>
+  <div id="banner">
+    <div id="banner-avatar"></div>
+    <div id="banner-text">
+      <div id="banner-nick"></div>
+      <div id="banner-word"></div>
+    </div>
+    <div id="banner-pts"></div>
+  </div>
 
-      <div id="welcomeOverlay">
-        <img id="welcomeAvatar" alt="" />
-        <div id="welcomeTitle"></div>
-      </div>
+  <div id="summary" class="panel">
+    <h2>ROUND OVER</h2>
+    <h3>WORDS YOU MISSED</h3>
+    <div id="missed-list"></div>
+  </div>
 
-      <div id="spiker"></div>
-
-      <div id="mvp">
-        <img id="mvpAvatar" alt="" />
-        <div id="mvpTitle"></div>
-      </div>
-
-      <div id="captainRow">
-        <div id="capRed" class="cap red" style="opacity: 0"></div>
-        <div id="capBlue" class="cap blue" style="opacity: 0"></div>
-      </div>
-      <div id="status"></div>
+  <div id="leaders">
+    <div class="panel">
+      <h2>WINNERS</h2>
+      <h3>TOP PLAYERS OF THE ROUND</h3>
+      <div id="podium"></div>
+      <div id="runners-up"></div>
     </div>
   </div>
 
-  <script src="/socket.io/socket.io.js"></script>
-  <script src="/game.js"></script>
+  <div id="alltime" class="panel">
+    <h2>ALL TIME</h2>
+    <h3>TOP PLAYERS EVER</h3>
+    <div id="alltime-list"></div>
+  </div>
+
+  <div id="countdown">
+    <div class="label">NEXT ROUND IN</div>
+    <div class="num" id="countdown-num">3</div>
+  </div>
+</div>
+
+<button id="mute" title="Mute (M)" aria-label="Mute (M)">🔊</button>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket = io();
+const SIZE = 62;
+const CX = 540, CY = 380;
+const BOARD_SCALE = 1.2; // matches #board-wrap in style.css
+const SQ3 = Math.sqrt(3);
+const NS = 'http://www.w3.org/2000/svg';
+const $ = (id) => document.getElementById(id);
+
+const stage = $('stage');
+const tilesG = $('tiles');
+const boardEl = $('board');
+
+let roundSeconds = 90;
+let tileEls = new Map();
+let roundScores = new Map();
+let animChain = Promise.resolve();
+let epoch = 0; // invalidates queued animations on new round
+
+// pointy-top axial -> pixel
+function hexToPixel(q, r) {
+  return { x: CX + SIZE * SQ3 * (q + r / 2), y: CY + SIZE * 1.5 * r };
+}
+
+function fit() {
+  const s = Math.min(window.innerWidth / 1080, window.innerHeight / 1920);
+  stage.style.transform = `translate(-50%, -50%) scale(${s})`;
+}
+window.addEventListener('resize', fit);
+fit();
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function makeAvatar(url, nick, extraClass) {
+  const wrap = document.createElement('div');
+  wrap.className = 'avatar ' + (extraClass || '');
+  const fallback = () => { wrap.textContent = (nick || '?').charAt(0).toUpperCase(); };
+  if (url) {
+    const img = document.createElement('img');
+    img.src = url;
+    img.style.cssText = 'width:100%;height:100%;object-fit:cover';
+    img.onerror = () => { img.remove(); fallback(); };
+    wrap.appendChild(img);
+  } else {
+    fallback();
+  }
+  return wrap;
+}
+
+const METALS = ['gold', 'silver', 'bronze'];
+
+function make(className, text = '', tag = 'div') {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.textContent = text;
+  return node;
+}
+
+const wordCount = (n) => `${n} WORD${n === 1 ? '' : 'S'}`;
+
+// ranked row: the two bottom score lists, 4th/5th under the podium, and the all-time leaderboard
+function rankRow(p, i) {
+  const row = make('live-row ' + (METALS[i] || ''));
+  row.append(make('rank', i + 1, 'span'), makeAvatar(p.avatar, p.nickname), make('nick', p.nickname), make('pts', p.points));
+  return row;
+}
+
+const VISIBLE_ROWS = 3;  // rows that fit in the .score-window
+const SCROLL_SPEED = 24; // stage pixels per second (one row every 3s)
+
+// A list that creeps upward in an endless loop. New rows are held until the scroll starts over,
+// so nothing changes mid-scroll. A list short enough to fit stays still and updates right away.
+function scrollingList(list) {
+  let build = () => [];
+  let anim = null;
+  function draw() {
+    const rows = build();
+    const scrolls = rows.length > VISIBLE_ROWS;
+    list.replaceChildren(...rows, ...(scrolls ? build() : [])); // a second copy makes the loop seamless
+    anim = null;
+    if (!scrolls) return;
+    const distance = list.children[rows.length].offsetTop - list.children[0].offsetTop;
+    anim = list.animate(
+      { transform: ['translateY(0)', `translateY(-${distance}px)`] },
+      { duration: distance / SCROLL_SPEED * 1000 });
+    anim.onfinish = draw;
+  }
+  return {
+    update(newBuild) {
+      build = newBuild;
+      if (!anim) draw();
+    },
+    clear() {
+      anim?.cancel();
+      build = () => [];
+      draw();
+    },
+  };
+}
+
+const liveList = scrollingList($('live-scores'));
+const dailyList = scrollingList($('daily-scores'));
+
+// this round's top 10, built up from every claim
+function showRound() {
+  const players = [...roundScores.values()].sort((a, b) => b.points - a.points).slice(0, 10);
+  liveList.update(() => players.map(rankRow));
+}
+
+// today's top 10, from the server's saved daily leaderboard (already sorted by points)
+function showDaily(leaderboard) {
+  dailyList.update(() => (leaderboard || []).map((p, i) => {
+    const row = rankRow(p, i);
+    row.append(make('words', wordCount(p.words), 'span'));
+    return row;
+  }));
+}
+
+// one step of the winners podium (i = 0, 1, 2); p is undefined when fewer than 3 players scored
+function podiumPlace(p, i) {
+  const place = make('place ' + METALS[i]);
+  const who = make('who');
+  if (p) {
+    if (i === 0) who.append(make('crown'));
+    who.append(makeAvatar(p.avatar, p.nickname), make('nick', p.nickname), make('pts', p.points),
+      make('stat', wordCount(p.words)));
+  }
+  const step = make('step');
+  step.append(make('', ['1ST', '2ND', '3RD'][i], 'b'), make('', 'PLACE', 'span'));
+  place.append(who, step);
+  return place;
+}
+
+// ---------- Board ----------
+function renderBoard(tiles) {
+  tilesG.innerHTML = '';
+  tileEls = new Map();
+  const hexPoints = (x, y, R) => {
+    const pts = [];
+    for (let i = 0; i < 6; i++) {
+      const a = Math.PI / 180 * (60 * i - 30);
+      pts.push(`${(x + R * Math.cos(a)).toFixed(1)},${(y + R * Math.sin(a)).toFixed(1)}`);
+    }
+    return pts.join(' ');
+  };
+  const ENAMELS = ['teal', 'teal', 'teal', 'teal', 'teal', 'char', 'char', 'ivory', 'ivory', 'oxblood'];
+  const R = SIZE - 3;
+  const INLAY_R = R - 9;
+  for (const t of tiles) {
+    const { x, y } = hexToPixel(t.q, t.r);
+    const hash = Math.imul((t.q * 73856093) ^ (t.r * 19349663), 2654435761) >>> 16;
+    const g = document.createElementNS(NS, 'g');
+    g.setAttribute('class', `tile ${t.bonus ? `bonus-${t.bonus}` : `mat-${ENAMELS[hash % 10]}`}`);
+    const poly = document.createElementNS(NS, 'polygon');
+    poly.setAttribute('class', 'hex');
+    poly.setAttribute('points', hexPoints(x, y, R));
+    const inlay = document.createElementNS(NS, 'polygon');
+    inlay.setAttribute('class', 'inlay');
+    inlay.setAttribute('points', hexPoints(x, y, INLAY_R));
+    g.append(poly, inlay);
+    for (let i = 0; i < 6; i++) {
+      const a = Math.PI / 180 * (60 * i - 30);
+      const stud = document.createElementNS(NS, 'circle');
+      stud.setAttribute('class', 'stud');
+      stud.setAttribute('cx', (x + INLAY_R * Math.cos(a)).toFixed(1));
+      stud.setAttribute('cy', (y + INLAY_R * Math.sin(a)).toFixed(1));
+      stud.setAttribute('r', 1.8);
+      g.appendChild(stud);
+    }
+    const text = document.createElementNS(NS, 'text');
+    text.setAttribute('x', x);
+    text.setAttribute('y', y + 2);
+    text.textContent = t.letter.charAt(0).toUpperCase() + t.letter.slice(1);
+    g.append(text);
+    if (t.bonus) {
+      const tag = document.createElementNS(NS, 'text');
+      tag.setAttribute('class', 'bonus-tag');
+      tag.setAttribute('x', x);
+      tag.setAttribute('y', y + 36);
+      tag.textContent = '2×';
+      g.append(tag);
+    }
+    tilesG.appendChild(g);
+    tileEls.set(`${t.q},${t.r}`, g);
+  }
+}
+
+function clearHighlights() {
+  for (const g of tileEls.values()) g.classList.remove('lit', 'comet', 'volt', 'hop');
+  $('trail').replaceChildren();
+}
+
+function svgEl(tag, attrs) {
+  const node = document.createElementNS(NS, tag);
+  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+  return node;
+}
+
+const LINK_INSET = 28; // the trail stops this far short of each tile's centre, so letters stay readable
+
+// one stretch of a long word's trail, from tile a to tile b. A bolt (10+ letters) is two jagged
+// copies that flicker in turn, so it crackles; otherwise it is one straight ribbon (7-9 letters)
+function link(a, b, bolt) {
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+  const steps = bolt ? Math.max(3, Math.round(len / 22)) : 1;
+  return (bolt ? ['bolt', 'bolt alt'] : ['ribbon']).map((className) => {
+    const points = [];
+    for (let i = 0; i <= steps; i++) {
+      const along = LINK_INSET + (len - 2 * LINK_INSET) * i / steps;
+      const side = i % steps ? (Math.random() - 0.5) * 34 : 0; // the two ends stay put
+      points.push(`${a.x + ux * along - uy * side},${a.y + uy * along + ux * side}`);
+    }
+    return $('trail').appendChild(svgEl('polyline', { class: className, points: points.join(' '), pathLength: 1 }));
+  });
+}
+
+// the bright head that flies from letter to letter ahead of the ribbon
+function comet(a, b, duration) {
+  const head = $('trail').appendChild(svgEl('circle', { class: 'comet-head', r: 13 }));
+  head.animate({ transform: [`translate(${a.x}px, ${a.y}px)`, `translate(${b.x}px, ${b.y}px)`] },
+    { duration, fill: 'forwards' }).onfinish = () => head.remove();
+}
+
+// ---------- Found words: a scattered cloud over every empty part of the screen ----------
+// Free spots fill first, then everything shrinks a step at a time, and once MIN_SCALE is full too,
+// new words stack off centre on the oldest ones. Words are never removed.
+const BOARD_CY = 520 + CY;             // board center in stage coordinates
+const RING_R = 420 * BOARD_SCALE + 14; // hugs the timer ring, which is drawn over the words
+const WORDS_BOX = { x0: 8, x1: 1072, y0: 8, y1: 1912 };
+// [left, top, right, bottom] on the stage
+const TAKEN = [[390, 420, 690, 505], [392, 1642, 1080, 1920]]; // found/total counter, score lists
+const LATE = [[60, 264, 1020, 424], [0, 1642, 392, 1920]];     // under the banner and TikTok chat: used last
+const WORD_PX = 32;       // size of a 4 letter word before any shrinking
+const LEN_GROWTH = 0.045; // each extra letter is this much bigger
+const MIN_SCALE = 0.55;   // smallest shrink before stacking starts (1 = never shrink, just stack)
+const SCATTER_UNTIL = 0.2; // below this fill, spots are random; above it, words tuck into the gaps
+const CELL = 6;
+const COLS = Math.floor((WORDS_BOX.x1 - WORDS_BOX.x0) / CELL);
+const ROWS = Math.floor((WORDS_BOX.y1 - WORDS_BOX.y0) / CELL);
+let wordScale = 1;
+let stackTurn = 0; // which older word gets covered next; stays 0 until the screen is full
+
+// horizontal gaps available on a text line, minus the flat-top hexagon around the board
+function freeSegments(top, bottom) {
+  const dy = top <= BOARD_CY && bottom >= BOARD_CY ? 0 : Math.min(Math.abs(top - BOARD_CY), Math.abs(bottom - BOARD_CY));
+  if (dy >= RING_R * SQ3 / 2) return [[WORDS_BOX.x0, WORDS_BOX.x1]];
+  const half = RING_R - dy / SQ3;
+  return [[WORDS_BOX.x0, CX - half], [CX + half, WORDS_BOX.x1]];
+}
+
+// the grid cells a stage rectangle touches
+const cellsOf = ([x0, y0, x1, y1]) => ({
+  c0: Math.max(0, Math.floor((x0 - WORDS_BOX.x0) / CELL)), c1: Math.min(COLS, Math.ceil((x1 - WORDS_BOX.x0) / CELL)),
+  r0: Math.max(0, Math.floor((y0 - WORDS_BOX.y0) / CELL)), r1: Math.min(ROWS, Math.ceil((y1 - WORDS_BOX.y0) / CELL)),
+});
+
+function markCells(cells, { c0, c1, r0, r1 }) {
+  for (let r = r0; r < r1; r++) cells.fill(1, r * COLS + c0, r * COLS + c1);
+}
+
+// the screen as a grid of cells: 1 = the board, counter, lists or a word is there
+const blockedCells = new Uint8Array(COLS * ROWS).fill(1);
+for (let r = 0; r < ROWS; r++) {
+  const top = WORDS_BOX.y0 + r * CELL;
+  for (const [a, b] of freeSegments(top, top + CELL)) {
+    blockedCells.fill(0, r * COLS + Math.ceil((a - WORDS_BOX.x0) / CELL), r * COLS + Math.floor((b - WORDS_BOX.x0) / CELL));
+  }
+}
+TAKEN.forEach((box) => markCells(blockedCells, cellsOf(box)));
+const lateCells = new Uint8Array(COLS * ROWS);
+LATE.forEach((box) => markCells(lateCells, cellsOf(box)));
+const freeCellCount = blockedCells.filter((v) => !v).length;
+let usedCells = blockedCells.slice();
+let filledCells = 0;
+
+// a free cw x ch block of cells, or null. Random while there is lots of room, then the snuggest spot.
+function findSpot(cw, ch, avoidLate) {
+  const W = COLS + 1;
+  const sum = new Int32Array(W * (ROWS + 1)); // summed-area table of used cells
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0, row = 0; c < COLS; c++) {
+      row += usedCells[r * COLS + c] | (avoidLate ? lateCells[r * COLS + c] : 0);
+      sum[(r + 1) * W + c + 1] = sum[r * W + c + 1] + row;
+    }
+  }
+  const used = (c0, r0, c1, r1) => sum[r1 * W + c1] - sum[r0 * W + c1] - sum[r1 * W + c0] + sum[r0 * W + c0];
+  const scatter = filledCells < freeCellCount * SCATTER_UNTIL;
+  let best = null, bestScore = -1, ties = 0;
+  for (let r = 0; r + ch <= ROWS; r++) {
+    for (let c = 0; c + cw <= COLS; c++) {
+      if (used(c, r, c + cw, r + ch)) continue;
+      let score = 0;
+      if (!scatter) {
+        // used or off-screen cells in the one-cell ring around the block
+        const c0 = Math.max(0, c - 1), r0 = Math.max(0, r - 1);
+        const c1 = Math.min(COLS, c + cw + 1), r1 = Math.min(ROWS, r + ch + 1);
+        score = used(c0, r0, c1, r1) + (cw + 2) * (ch + 2) - (c1 - c0) * (r1 - r0);
+      }
+      if (score > bestScore) { best = { c, r }; bestScore = score; ties = 1; }
+      else if (score === bestScore && Math.random() * ++ties < 1) best = { c, r };
+    }
+  }
+  return best;
+}
+
+// size one word for the current scale and claim cells for it; returns its spot or null
+function reserveSpot(el) {
+  el.style.fontSize = (WORD_PX * wordScale * (1 + LEN_GROWTH * (el.dataset.len - 4))).toFixed(1) + 'px';
+  const w = el.offsetWidth, h = el.offsetHeight;
+  const cw = Math.ceil((w + CELL) / CELL), ch = Math.ceil((h + 2) / CELL); // a little breathing room
+  const spot = findSpot(cw, ch, true) || findSpot(cw, ch, false);
+  if (!spot) return null;
+  markCells(usedCells, { c0: spot.c, c1: spot.c + cw, r0: spot.r, r1: spot.r + ch });
+  filledCells += cw * ch;
+  return {
+    el,
+    x: WORDS_BOX.x0 + spot.c * CELL + (cw * CELL - w) / 2,
+    y: WORDS_BOX.y0 + spot.r * CELL + (ch * CELL - h) / 2,
+    w, h,
+  };
+}
+
+// no free spot left: lay the word off centre over an older one, oldest first, so both can be seen
+function stackSpot(el) {
+  const older = [...$('words-grid').children].filter((c) => c !== el);
+  const w = el.offsetWidth, h = el.offsetHeight;
+  const open = (x, y) => {
+    if (x < WORDS_BOX.x0 || y < WORDS_BOX.y0 || x + w > WORDS_BOX.x1 || y + h > WORDS_BOX.y1) return false;
+    const { c0, c1, r0, r1 } = cellsOf([x, y, x + w, y + h]);
+    for (let r = r0; r < r1; r++) if (blockedCells.subarray(r * COLS + c0, r * COLS + c1).includes(1)) return false;
+    return true;
+  };
+  const sign = () => (Math.random() < 0.5 ? -1 : 1);
+  for (let tries = 0; tries < older.length; tries++) {
+    const base = older[stackTurn++ % older.length];
+    const sx = sign(), sy = sign();
+    // the four diagonals off the older word, skipping any that would slide under the board or lists
+    for (const [dx, dy] of [[sx, sy], [-sx, sy], [sx, -sy], [-sx, -sy]]) {
+      const x = parseFloat(base.style.left) + (base.offsetWidth - w) / 2 + dx * base.offsetWidth * 0.3;
+      const y = parseFloat(base.style.top) + (base.offsetHeight - h) / 2 + dy * base.offsetHeight * 0.45;
+      if (open(x, y)) return { el, x, y, w, h };
+    }
+  }
+  return { el, x: WORDS_BOX.x0, y: WORDS_BOX.y0, w, h };
+}
+
+function moveWord({ el, x, y, w, h }) {
+  el.style.left = x + 'px';
+  el.style.top = y + 'px';
+  // where the letters fly in from: the middle of the board
+  el.style.setProperty('--fx', (CX - x - w / 2) + 'px');
+  el.style.setProperty('--fy', (BOARD_CY - y - h / 2) + 'px');
+}
+
+function placeWord(el) {
+  const spot = reserveSpot(el);
+  if (spot) return moveWord(spot);
+  if (!stackTurn) {
+    // no room at this size: shrink everything a step and pack it all again, biggest first
+    const words = [...$('words-grid').children].sort((a, b) => b.dataset.len - a.dataset.len);
+    const before = { wordScale, usedCells, filledCells };
+    const sizes = words.map((c) => c.style.fontSize);
+    while (wordScale * 0.9 >= MIN_SCALE) {
+      wordScale *= 0.9;
+      usedCells = blockedCells.slice();
+      filledCells = 0;
+      const spots = [];
+      for (const item of words) {
+        const s = reserveSpot(item);
+        if (!s) break;
+        spots.push(s);
+      }
+      if (spots.length === words.length) return spots.forEach(moveWord);
+    }
+    ({ wordScale, usedCells, filledCells } = before);
+    words.forEach((item, i) => { item.style.fontSize = sizes[i]; });
+  }
+  el.classList.add('stacked');
+  const over = stackSpot(el);
+  markCells(usedCells, cellsOf([over.x, over.y, over.x + over.w, over.y + over.h]));
+  moveWord(over);
+}
+
+function clearWords() {
+  $('words-grid').innerHTML = '';
+  usedCells = blockedCells.slice();
+  filledCells = 0;
+  wordScale = 1;
+  stackTurn = 0;
+}
+
+// still = true for words replayed after a reload, so they don't all fly in at once
+function addWord(w, still) {
+  const len = w.word.length;
+  const el = make('fw' + (len >= 10 ? ' sparkle' : len >= 7 ? ' dark' : '') + (still ? ' still' : ''));
+  el.dataset.len = len;
+  el.style.rotate = (Math.random() * 6 - 3).toFixed(1) + 'deg';
+  const word = make('word', '', 'span');
+  [...w.word].forEach((ch, i) => {
+    const letter = make('ch', ch, 'span');
+    letter.style.setProperty('--i', i);
+    word.append(letter);
+  });
+  el.style.setProperty('--n', len);
+  el.append(word);
+  $('words-grid').append(el);
+  placeWord(el);
+
+  const player = roundScores.get(w.nickname) || { nickname: w.nickname, avatar: w.avatar, points: 0 };
+  player.points += w.points;
+  roundScores.set(w.nickname, player);
+}
+
+function setCounter(found, total) {
+  $('found').textContent = found;
+  $('total').textContent = total;
+}
+
+// ---------- Timer ----------
+function setTimer(timeLeft, instant) {
+  const fill = $('bar-fill');
+  const fuse = $('fuse');
+  const len = fill.getTotalLength();
+  const pct = Math.max(0, (instant ? timeLeft : timeLeft - 1) / roundSeconds * 100);
+  const head = fill.getPointAtLength((100 - pct) / 100 * len);
+  fill.style.strokeDashoffset = pct - 100;
+  fuse.style.transform = `translate(${head.x}px, ${head.y}px)`;
+  $('seconds').textContent = Math.max(0, timeLeft);
+  fuse.classList.toggle('count', timeLeft <= 5 && timeLeft > 0);
+  // a blip for each of the last 5 seconds, the final one higher (not when just syncing after a reload)
+  if (!instant && timeLeft <= 5 && timeLeft > 0) tone(hz(timeLeft === 1 ? 12 : 5), { length: 0.25, volume: 0.6 });
+  // the fuse sits on one of the hexagon's six corners every 1/6 of the round: pop the time left there
+  for (let k = 0; k < 6; k++) {
+    if (timeLeft !== Math.round(roundSeconds * (1 - k / 6))) continue;
+    const p = fill.getPointAtLength(k / 6 * len);
+    const tick = $('tick');
+    tick.setAttribute('x', p.x);
+    tick.setAttribute('y', p.y);
+    tick.textContent = timeLeft;
+    tick.style.animation = 'none';
+    void tick.getBoundingClientRect();
+    tick.style.animation = '';
+  }
+  if (instant) {
+    fill.style.transition = fuse.style.transition = 'none';
+    void fill.getBoundingClientRect();
+    fill.style.transition = fuse.style.transition = '';
+  }
+}
+
+// ---------- Overlays ----------
+function hideOverlays() {
+  $('summary').classList.remove('show');
+  $('countdown').classList.remove('show');
+}
+
+// third results page: points, words and games won since tracking began, ranked by points
+function showAllTime(players) {
+  const head = make('alltime-head');
+  head.append(...['PLAYER', 'POINTS', 'WORDS', 'WINS'].map((label) => make('', label, 'span')));
+  const rows = players.map((p, i) => {
+    const row = rankRow({ ...p, points: p.points.toLocaleString('en-US') }, i);
+    row.style.setProperty('--i', i);
+    row.append(make('words', p.words.toLocaleString('en-US'), 'span'), make('wins', p.wins || 0, 'span'));
+    return row;
+  });
+  $('alltime-list').replaceChildren(...(rows.length ? [head, ...rows] : [make('empty', 'No scores yet!')]));
+}
+
+// three pages: the missed words, the winners podium, then the all-time leaderboard (the timing is all in style.css)
+function showSummary(data) {
+  const summary = $('summary');
+  summary.classList.remove('show');
+  void summary.offsetWidth; // restarts the sequence if it was already running
+  // negative when an overlay joins mid-results: CSS then starts that far into the sequence
+  stage.style.setProperty('--swap', `${(data.missedSeconds ?? 7) - (data.elapsed || 0)}s`);
+  stage.style.setProperty('--swap-alltime', `${(data.missedSeconds ?? 7) + (data.podiumSeconds ?? 10) - (data.elapsed || 0)}s`);
+  showAllTime(data.allTime || []);
+
+  const podium = $('podium');
+  if (data.topScorers.length) {
+    podium.replaceChildren(...[0, 1, 2].map((i) => podiumPlace(data.topScorers[i], i)));
+  } else {
+    podium.innerHTML = '<div class="empty">No words found this round!</div>';
+  }
+  $('runners-up').replaceChildren(...data.topScorers.slice(3, 5).map((p, i) => rankRow(p, i + 3)));
+
+  const list = $('missed-list');
+  list.innerHTML = '';
+  if (!data.missed.length) {
+    list.innerHTML = '<div class="empty">You found them all!</div>';
+  }
+  data.missed.forEach((m, i) => {
+    const d = document.createElement('div');
+    d.className = 'missed' + (i < 3 ? ' top' : '');
+    d.style.fontSize = Math.min(64, 24 + m.word.length * 5) + 'px';
+    d.textContent = m.word;
+    list.appendChild(d);
+  });
+  $('countdown').classList.remove('show');
+  summary.classList.add('show');
+  // longest words come first, so dropping from the end keeps only the top words that fit
+  while (list.scrollHeight > list.clientHeight && list.lastChild) list.lastChild.remove();
+}
+
+function showCountdown(n) {
+  $('summary').classList.remove('show');
+  const num = $('countdown-num');
+  num.textContent = n;
+  num.style.animation = 'none';
+  void num.offsetWidth;
+  num.style.animation = '';
+  $('countdown').classList.add('show');
+}
+
+// ---------- Claim animation ----------
+const EPIC_COLORS = ['#fff2d8', '#f5c453', '#ff5ad1', '#5a8cff', '#9fe8d2', '#c9a7ff'];
+
+// one throwaway bit of claim decoration: plays its keyframes once, then removes itself
+function particle(kind, x, y, color, frames, options) {
+  const p = make('particle ' + kind);
+  p.style.background = color;
+  p.style.left = x + 'px';
+  p.style.top = y + 'px';
+  stage.appendChild(p);
+  p.animate(frames, options).onfinish = () => p.remove();
+  return p;
+}
+
+// reach scales how far the pieces fly; kind picks a shape from style.css
+function burst(x, y, colors, count, reach = 1, kind = '') {
+  for (let i = 0; i < count; i++) {
+    const c = colors[i % colors.length];
+    const ang = Math.random() * Math.PI * 2;
+    const dist = (60 + Math.random() * 130) * reach;
+    const at = (k, scale) => `translate(${Math.cos(ang) * dist * k}px, ${Math.sin(ang) * dist * k}px) scale(${scale})`;
+    const out = 'cubic-bezier(0.1, 0.8, 0.3, 1)';
+    // stars keep their full size on the way out and only then shrink away
+    const frames = kind === 'star'
+      ? [{ transform: at(0, 1), easing: out }, { transform: at(1, 1), opacity: 1, offset: 0.55 }, { transform: at(1.1, 0), opacity: 0 }]
+      : [{ transform: at(0, 1), opacity: 1, easing: out }, { transform: at(1, 0), opacity: 0 }];
+    const p = particle(kind, x, y, c, frames, { duration: 700 + Math.random() * 400 });
+    p.style.boxShadow = `0 0 14px ${c}, 0 0 26px ${c}`;
+  }
+}
+
+// 10+ letters: the whole screen shakes and flashes white-gold
+function impact() {
+  tone(160, { length: 0.5, volume: 0.9, slideTo: 45 }); // low thud
+  stage.animate({ translate: ['0 0', '-18px 10px', '16px -12px', '-12px -8px', '10px 8px', '0 0'] },
+    { duration: 450, iterations: 2 });
+  particle('flash', 0, 0, 'radial-gradient(circle at 50% 47%, #fff, rgba(245, 196, 83, 0.6) 35%, transparent 75%)',
+    { opacity: [0.9, 0] }, { duration: 700, fill: 'forwards' });
+}
+
+function confetti(count) {
+  for (let i = 0; i < count; i++) {
+    const drift = (Math.random() - 0.5) * 300;
+    const spin = (Math.random() - 0.5) * 1440;
+    particle('confetti', Math.random() * 1080, -40, EPIC_COLORS[i % EPIC_COLORS.length], [
+      { transform: 'translate(0,0) rotate(0) rotateX(0)' },
+      { transform: `translate(${drift}px, 2000px) rotate(${spin}deg) rotateX(${spin * 2}deg)` },
+    ], { duration: 1800 + Math.random() * 1400, delay: Math.random() * 900, fill: 'backwards' });
+  }
+}
+
+async function fireworks(myEpoch) {
+  for (let i = 0; i < 12 && myEpoch === epoch; i++) {
+    const x = 120 + Math.random() * 840, y = 200 + Math.random() * 1350;
+    burst(x, y, [EPIC_COLORS[i % EPIC_COLORS.length], '#ffffff'], 22, 1.8, 'star');
+    tone(1800 + Math.random() * 1800, { length: 0.15, volume: 0.15 }); // twinkle
+    await sleep(240);
+  }
+}
+
+function showBanner(d, legendary) {
+  const banner = $('banner');
+  banner.classList.toggle('legendary', legendary);
+  const av = $('banner-avatar');
+  av.replaceChildren(makeAvatar(d.avatar, d.nickname));
+  $('banner-nick').textContent = d.nickname;
+  $('banner-word').textContent = d.word;
+  $('banner-pts').textContent = (d.multiplier > 1 ? `${d.multiplier}× ` : '') + '+' + d.points;
+  banner.classList.add('show');
+}
+
+// the big shout over the banner, one animated span per letter
+function showNice(text) {
+  $('nice').replaceChildren(...[...text].map((ch, i) => {
+    const s = make('', ch, 'span');
+    s.style.setProperty('--i', i);
+    return s;
+  }));
+}
+
+function endClaimFx() {
+  clearHighlights();
+  boardEl.classList.remove('pulse', 'storm');
+  $('banner').classList.remove('show');
+  $('nice').innerHTML = '';
+}
+
+// the round ended or restarted: drop queued claims and cut off the one on screen
+function cancelClaims() {
+  epoch++;
+  animChain = Promise.resolve();
+  endClaimFx();
+  stage.classList.remove('epic');
+  stage.querySelectorAll('.particle').forEach((p) => p.remove());
+}
+
+async function playClaim(d, myEpoch) {
+  const legendary = d.word.length >= 7;
+  const epic = d.word.length >= 10; // everything a 7+ word gets, turned up, plus more
+  const stale = () => myEpoch !== epoch;
+  if (stale()) return; // claims still queued when the round ended must not bring the banner back
+  clearHighlights();
+  stage.classList.toggle('epic', epic);
+  showBanner(d, legendary);
+  if (legendary) {
+    showNice(epic ? 'Oh My!!!' : 'NIIICE!');
+    boardEl.classList.add('pulse');
+  }
+  if (epic) {
+    impact();
+    boardEl.classList.add('storm');
+  }
+
+  // how each tile on the path lights up, and the sparks it throws
+  const [tileClass, sparks, count] = epic ? ['volt', ['#ff5ad1', '#fff', '#c9a7ff'], 14]
+    : legendary ? ['comet', ['#7fe0c4', '#eafff7', '#12a58a'], 14]
+    : ['lit', ['#f5b95f', '#fff7d6'], 6];
+  const step = epic ? 200 : legendary ? 170 : 120;
+  let prev = null;
+  for (const [i, c] of d.path.entries()) {
+    const g = tileEls.get(`${c.q},${c.r}`);
+    const p = hexToPixel(c.q, c.r);
+    const x = CX + (p.x - CX) * BOARD_SCALE, y = BOARD_CY + (p.y - CY) * BOARD_SCALE;
+    if (prev) {
+      if (tileClass === 'comet') { link(prev, p); comet(prev, p, step); }
+      await sleep(step);
+    }
+    if (stale()) return;
+    // lightning strikes the first letter from above, then jumps from letter to letter
+    if (epic && prev) link(prev, p, true);
+    else if (epic) link({ x: p.x, y: -40 }, p, true).forEach((line) => line.classList.add('sky'));
+    if (g) g.classList.add(tileClass);
+    pathNote(i);
+    burst(x, y, sparks, count);
+    if (epic) burst(x, y, EPIC_COLORS, 10, 2.2, 'star');
+    prev = p;
+  }
+  await sleep(step);
+  if (stale()) return;
+  if (tileClass === 'comet') {
+    // once the last tile has landed, the word hops in reading order
+    await sleep(300);
+    if (stale()) return;
+    d.path.forEach((c, i) => {
+      const g = tileEls.get(`${c.q},${c.r}`);
+      g?.style.setProperty('--d', `${i * 0.07}s`);
+      g?.classList.add('hop');
+    });
+  }
+  if (legendary) fanfare(epic);
+  if (epic) {
+    impact();
+    confetti(110);
+    fireworks(myEpoch);
+  }
+  await sleep(epic ? 4200 : legendary ? 2100 : 900);
+  if (stale()) return;
+  endClaimFx();
+  await sleep(250);
+  if (!stale()) stage.classList.remove('epic'); // after the banner has faded, so it keeps its look
+}
+
+function enqueueClaim(d) {
+  const e = epoch;
+  animChain = animChain.then(() => playClaim(d, e)).catch(() => {});
+}
+
+// ---------- Round lifecycle ----------
+function resetRound(data) {
+  cancelClaims();
+  hideOverlays();
+  roundSeconds = data.roundSeconds || roundSeconds;
+  renderBoard(data.tiles);
+  clearWords();
+  roundScores = new Map();
+  liveList.clear();
+  showDaily(data.leaderboard);
+  setCounter(data.foundWords || 0, data.totalWords || 0);
+  setTimer(data.timeLeft, true);
+}
+
+socket.on('syncState', (data) => {
+  resetRound(data);
+  if (data.claimed) {
+    for (const w of data.claimed) addWord(w, true);
+    showRound(); // once, after the replay, so the list starts out complete
+  }
+  if (data.state === 'results' && data.roundEnd) showSummary(data.roundEnd);
+  if (data.state === 'countdown' && data.countdown) showCountdown(data.countdown);
+});
+
+socket.on('board', (data) => resetRound(data));
+
+socket.on('timer', ({ timeLeft }) => setTimer(timeLeft, false));
+
+socket.on('wordClaimed', (d) => {
+  addWord(d);
+  showRound();
+  showDaily(d.leaderboard);
+  setCounter(d.foundWords, d.totalWords);
+  enqueueClaim(d);
+});
+
+socket.on('roundEnd', (data) => {
+  cancelClaims();
+  setTimer(0, false);
+  showSummary(data);
+});
+
+socket.on('countdown', ({ seconds }) => showCountdown(seconds));
+
+// ---------- Sound effects ----------
+// synthesized on the spot (no files to load), through the same AudioContext as the music
+const SFX_VOLUME = 0.2;
+let audio = null; // created on the first click or keypress
+
+// one note with a quick attack and fade; delay and length are in seconds
+function tone(freq, { delay = 0, length = 0.18, volume = 0.5, slideTo } = {}) {
+  // before the first click a suspended context would save notes up and blurt them all out later
+  if (audio?.state !== 'running') return;
+  const t = audio.currentTime + delay;
+  const osc = audio.createOscillator();
+  const gain = audio.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(freq, t);
+  if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, t + length);
+  gain.gain.setValueAtTime(0, t);
+  gain.gain.linearRampToValueAtTime(volume * SFX_VOLUME, t + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + length);
+  osc.connect(gain).connect(audio.destination);
+  osc.start(t);
+  osc.stop(t + length);
+}
+
+const hz = (semitones) => 523.25 * 2 ** (semitones / 12); // counted from C5
+
+// one note per tile as a word's path lights up, climbing a pentatonic scale from middle C
+const PENTATONIC = [0, 2, 4, 7, 9];
+const pathNote = (i) => tone(hz(PENTATONIC[i % 5] + 12 * Math.floor(i / 5) - 12));
+
+// 7+ letters get a rising chime; 10+ climbs higher and lands on a held chord
+function fanfare(epic) {
+  (epic ? [0, 4, 7, 12, 16, 19, 24] : [0, 4, 7, 12])
+    .forEach((n, i) => tone(hz(n), { delay: i * 0.08, length: 0.5 }));
+  if (epic) [0, 4, 7, 12].forEach((n) => tone(hz(n), { delay: 0.56, length: 1.6, volume: 0.3 }));
+}
+
+// ---------- Background music ----------
+// Looped through Web Audio: a looping <audio> element leaves a gap at the seam, a looping
+// AudioBufferSourceNode is sample-accurate. Each new pass starts MUSIC_LOOP_AT seconds into the
+// last one, whose ending keeps ringing out over the new opening.
+const MUSIC_URL = '/audio/hypnotic%20Groovy.ogg';
+const MUSIC_VOLUME = 0.2;
+const MUSIC_LOOP_AT = 187.75; // 3:07.75
+
+async function startMusic(ctx) {
+  const res = await fetch(MUSIC_URL);
+  if (!res.ok) throw new Error(`${MUSIC_URL}: HTTP ${res.status}`);
+  const track = await ctx.decodeAudioData(await res.arrayBuffer());
+  // mix the opening into the ending; after that, looping jumps to just past the mixed-in opening
+  const at = Math.round(MUSIC_LOOP_AT * track.sampleRate);
+  const tail = track.length - at;
+  for (let c = 0; c < track.numberOfChannels; c++) {
+    const samples = track.getChannelData(c);
+    for (let i = 0; i < tail; i++) samples[at + i] += samples[i];
+  }
+  const gain = ctx.createGain();
+  gain.gain.value = MUSIC_VOLUME;
+  const source = ctx.createBufferSource();
+  source.buffer = track;
+  source.loop = true;
+  source.loopStart = tail / track.sampleRate;
+  source.loopEnd = track.length / track.sampleRate;
+  source.connect(gain).connect(ctx.destination);
+  source.start();
+}
+
+// browsers block audio until the player interacts, so start on their first click or keypress
+const unlockAudio = new AbortController();
+for (const type of ['click', 'keydown']) {
+  window.addEventListener(type, () => {
+    unlockAudio.abort();
+    audio = new AudioContext();
+    audio.resume(); // still inside the click/keypress, so the browser allows it
+    startMusic(audio).catch((err) => console.error('Background music failed to start:', err));
+  }, { capture: true, signal: unlockAudio.signal });
+}
+
+// ---------- Mute ----------
+// suspending the AudioContext silences music and effects together (tone() already skips unless it is running).
+// The listeners above run first (capture), so audio exists even if muting is the very first click or key.
+let muted = false;
+function toggleMute() {
+  muted = !muted;
+  if (muted) audio.suspend();
+  else audio.resume();
+  $('mute').textContent = muted ? '🔇' : '🔊';
+}
+$('mute').addEventListener('click', toggleMute);
+window.addEventListener('keydown', (e) => {
+  if (e.key.toLowerCase() === 'm' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) toggleMute();
+});
+</script>
 </body>
 </html>
