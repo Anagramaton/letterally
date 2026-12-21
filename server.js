@@ -119,10 +119,10 @@ function buildBoard() {
     }
   }
   const letters = new Map();
-  // plantSuffix(letters, coords, randomItem(SUFFIXES));
+  plantSuffix(letters, coords, randomItem(SUFFIXES));
   const free = coords.filter((c) => !letters.has(key(c.q, c.r)));
   const spot = randomItem(free);
-  // letters.set(key(spot.q, spot.r), randomItem(MULTI_TILES));
+  letters.set(key(spot.q, spot.r), randomItem(MULTI_TILES));
 
   // planted tiles count toward the 14-16 vowel target
   const vowelTarget = 14 + Math.floor(Math.random() * 3);
