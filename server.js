@@ -88,7 +88,7 @@ function pick(weights) {
 }
 
 // Each board gets one common suffix laid along a connected path of tiles and one two-letter tile.
-const SUFFIXES = ['ilities', 'ology','ically', 'nesses', 'less', 'berry', 'tive', 'woman', 'women', 'proof',  'ively', 'ience', 'ancy', 'tions', 'ments', 'ing', 'lly', 'iest', 'graphy',  'ier', 'ture', 'man', 'some', 'able', 'ist', 'ish', 'ship', 'tic', 'ator'];
+const SUFFIXES = ['ally', 'ness', 'less', 'berry', 'tive', 'woman', 'women', 'ively', 'ence', 'ancy', 'tion', 'ment', 'ing', 'lly', 'iest', 'graphy',  'ier', 'ture', 'man', 'some', 'able', 'ist', 'ish', 'ship', 'tic', 'tor'];
 const MULTI_TILES = ['er', 'ed', 're', 'un', 'on', 'an', 'ce', 'ch', 'ck', 'nt', 'co', 'in', 'll', 'ss', 'oo', 'al', 'ly'];
 const randomItem = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
