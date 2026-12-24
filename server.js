@@ -18,6 +18,8 @@ const COUNTDOWN_SECONDS = 3;
 const RETRY_SECONDS = Number(process.env.RETRY_SECONDS) || 30; // how often to look for the LIVE until it is up
 const MIN_WORDS = 30;
 const CLIMB_STEPS = 100; // tile tweaks tried per board: higher gives more words but a longer pause
+const SUFFIX_WEIGHT = 25; // extra words that each long word ending on the suffix is worth while tweaking
+const SUFFIX_WORD_LEN = 6; // shortest word that earns SUFFIX_WEIGHT
 const MAX_REPEAT = 5;
 const MIN_LEN = 4;
 const MAX_LEN = 13;
@@ -92,10 +94,15 @@ const SUFFIXES = ['ally', 'ness', 'less', 'berry', 'tive', 'woman', 'women', 'iv
 const MULTI_TILES = ['er', 'ed', 're', 'un', 'on', 'an', 'ce', 'ch', 'ck', 'nt', 'co', 'in', 'll', 'ss', 'oo', 'al', 'ly'];
 const randomItem = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
+// steps out from the centre tile
+const ringOf = ({ q, r }) => Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
+
 function plantSuffix(letters, coords, suffix) {
-  const onBoard = new Set(coords.map((c) => key(c.q, c.r)));
+  // starts on or beside the centre and stays off the outer ring, so stems can lead into it from most sides
+  const onBoard = new Set(coords.filter((c) => ringOf(c) < RADIUS).map((c) => key(c.q, c.r)));
+  const starts = coords.filter((c) => ringOf(c) <= 1);
   for (let tries = 0; tries < 40; tries++) {
-    const path = [randomItem(coords)];
+    const path = [randomItem(starts)];
     while (path.length < suffix.length) {
       const last = path[path.length - 1];
       const options = DIRS
@@ -106,7 +113,7 @@ function plantSuffix(letters, coords, suffix) {
     }
     if (path.length === suffix.length) {
       path.forEach((c, i) => letters.set(key(c.q, c.r), suffix[i]));
-      return;
+      return path;
     }
   }
 }
@@ -119,13 +126,13 @@ function buildBoard() {
     }
   }
   const letters = new Map();
-  plantSuffix(letters, coords, randomItem(SUFFIXES));
+  const tail = plantSuffix(letters, coords, randomItem(SUFFIXES));
   const free = coords.filter((c) => !letters.has(key(c.q, c.r)));
   const spot = randomItem(free);
   letters.set(key(spot.q, spot.r), randomItem(MULTI_TILES));
 
-  // planted tiles count toward the 14-16 vowel target
-  const vowelTarget = 11 + Math.floor(Math.random() * 3);
+  // planted tiles count toward the 12 vowel target
+  const vowelTarget = 12 + Math.floor(Math.random() * 3);
   let vowels = 0;
   for (const l of letters.values()) if (/[aeiou]/.test(l)) vowels++;
   const rest = coords.filter((c) => !letters.has(key(c.q, c.r)));
@@ -141,7 +148,7 @@ function buildBoard() {
   // only unplanted tiles change, so the suffix and two-letter tile survive
   const open = new Set(rest.map((c) => key(c.q, c.r)));
   const loose = board.filter((t) => open.has(key(t.q, t.r)));
-  let best = solve(board).size;
+  let best = rate(board, tail);
   for (let i = 0; i < CLIMB_STEPS; i++) {
     const a = randomItem(loose);
     const b = randomItem(loose);
@@ -153,7 +160,7 @@ function buildBoard() {
       const l = pick(/[aeiou]/.test(a.letter) ? VOWEL_W : CONS_W);
       if (board.filter((t) => t.letter === l).length < MAX_REPEAT) a.letter = l;
     }
-    const n = solve(board).size;
+    const n = rate(board, tail);
     if (n >= best) best = n;
     else [a.letter, b.letter] = before;
   }
@@ -163,6 +170,19 @@ function buildBoard() {
   first.bonus = 1;
   randomItem(board.filter((t) => t !== first)).bonus = 2;
   return board;
+}
+
+// what the tweaks try to raise: every word counts 1, long words ending on the suffix tiles count extra
+function rate(board, tail) {
+  let total = 0;
+  for (const [word, path] of solve(board)) {
+    const endsOnSuffix = word.length >= SUFFIX_WORD_LEN && tail?.every((c, i) => {
+      const p = path[path.length - tail.length + i];
+      return p?.q === c.q && p?.r === c.r;
+    });
+    total += endsOnSuffix ? 1 + SUFFIX_WEIGHT : 1;
+  }
+  return total;
 }
 
 const bonusCount = (path) => path.filter((c) => c.bonus).length;
