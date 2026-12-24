@@ -9,10 +9,10 @@ import { TikTokLiveConnection, WebcastEvent, ControlEvent } from 'tiktok-live-co
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
-const ROUND_SECONDS = Number(process.env.ROUND_SECONDS) || 210;
-const MISSED_SECONDS = 7; // results page: the missed words first...
+const ROUND_SECONDS = Number(process.env.ROUND_SECONDS) || 240;
+const MISSED_SECONDS = 9; // results page: the missed words first...
 const PODIUM_SECONDS = 10; // ...then the winners podium (about 3s to animate in, 7s to look at)...
-const ALLTIME_SECONDS = 8; // ...and last the all-time leaderboard
+const ALLTIME_SECONDS = 9; // ...and last the all-time leaderboard
 const RESULTS_SECONDS = MISSED_SECONDS + PODIUM_SECONDS + ALLTIME_SECONDS;
 const COUNTDOWN_SECONDS = 3;
 const RETRY_SECONDS = Number(process.env.RETRY_SECONDS) || 30; // how often to look for the LIVE until it is up
@@ -69,10 +69,10 @@ async function loadWords() {
 const DIRS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
 const key = (q, r) => `${q},${r}`;
 
-const VOWEL_W = { a: 7, e: 13, i: 9, o: 7, u: 3.5 };
+const VOWEL_W = { a: 6, e: 12, i: 8, o: 6, u: 3.5 };
 const CONS_W = {
-  b: 2, c: 3, d: 5, f: 1.5, g: 4, h: 2, j: 0.5, k: 0.7, l: 5, m: 3, n: 7, p: 3,
-  qu: 0.5, r: 7, s: 8, t: 8, v: 1, w: 1.5, x: 0.4, y: 1.5, z: 0.4,
+  b: 2, c: 3, d: 5, f: 1.5, g: 4, h: 2, j: 0.5, k: 1.7, l: 5, m: 4, n: 7, p: 4,
+  qu: 0.5, r: 7, s: 8, t: 8, v: 1, w: 1.5, x: 0.4, y: 2.5, z: 0.4,
 };
 
 function pick(weights) {
@@ -88,7 +88,7 @@ function pick(weights) {
 }
 
 // Each board gets one common suffix laid along a connected path of tiles and one two-letter tile.
-const SUFFIXES = ['ilities', 'ology','ically', 'nesses', 'less', 'berry', 'tive', 'woman', 'women', 'proof',  'ively', 'ience', 'ancy', 'tions', 'ments', 'ing', 'lly', 'iest', 'graphy',  'ier', 'tures', 'man', 'some', 'able', 'ist', 'ish', 'ship', 'tic', 'ator'];
+const SUFFIXES = ['ilities', 'ology','ically', 'nesses', 'less', 'berry', 'tive', 'woman', 'women', 'proof',  'ively', 'ience', 'ancy', 'tions', 'ments', 'ing', 'lly', 'iest', 'graphy',  'ier', 'ture', 'man', 'some', 'able', 'ist', 'ish', 'ship', 'tic', 'ator'];
 const MULTI_TILES = ['er', 'ed', 're', 'un', 'on', 'an', 'ce', 'ch', 'ck', 'nt', 'co', 'in', 'll', 'ss', 'oo', 'al', 'ly'];
 const randomItem = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
@@ -125,7 +125,7 @@ function buildBoard() {
   letters.set(key(spot.q, spot.r), randomItem(MULTI_TILES));
 
   // planted tiles count toward the 14-16 vowel target
-  const vowelTarget = 14 + Math.floor(Math.random() * 3);
+  const vowelTarget = 11 + Math.floor(Math.random() * 3);
   let vowels = 0;
   for (const l of letters.values()) if (/[aeiou]/.test(l)) vowels++;
   const rest = coords.filter((c) => !letters.has(key(c.q, c.r)));
