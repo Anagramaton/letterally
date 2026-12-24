@@ -745,7 +745,7 @@ async function playClaim(d, myEpoch) {
   const [tileClass, sparks, count] = epic ? ['volt', ['#ff5ad1', '#fff', '#c9a7ff'], 14]
     : legendary ? ['comet', ['#7fe0c4', '#eafff7', '#12a58a'], 14]
     : ['lit', ['#f5b95f', '#fff7d6'], 6];
-  const step = epic ? 200 : legendary ? 170 : 120;
+  const step = epic ? 200 : 120;
   let prev = null;
   for (const [i, c] of d.path.entries()) {
     const g = tileEls.get(`${c.q},${c.r}`);
