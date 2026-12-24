@@ -258,7 +258,7 @@ function renderBoard(tiles) {
     return pts.join(' ');
   };
   const ENAMELS = ['teal', 'teal', 'teal', 'teal', 'teal', 'char', 'char', 'ivory', 'ivory', 'oxblood'];
-  const R = SIZE - 3;
+  const R = SIZE - 6; // the difference from SIZE sets the space between tiles
   const INLAY_R = R - 9;
   for (const t of tiles) {
     const { x, y } = hexToPixel(t.q, t.r);
