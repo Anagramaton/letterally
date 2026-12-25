@@ -11,7 +11,7 @@ import wordlists from 'wordlist-english';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const ROUND_SECONDS = Number(process.env.ROUND_SECONDS) || 210;
-const VOTE_SECONDS = Number(process.env.VOTE_SECONDS) || 20; // chat picks the team goal before each round
+const VOTE_SECONDS = Number(process.env.VOTE_SECONDS) || 15; // chat picks the team goal before each round
 const BONUS_SECONDS = Number(process.env.BONUS_SECONDS) || 45; // extra time earned by reaching the goal...
 const BONUS_MULTIPLIER = 2; // ...in which every word is worth this much more
 const MVP_POINTS = 500; // for whoever did the most towards a goal that was reached
@@ -20,11 +20,11 @@ const LAG_GRACE_SECONDS = 5; // Word Chain and Bullseye: a spoiling word this so
 const MAX_SLIPS = 3; // Banned Letter: this many words using it and the goal is lost...
 const BANNED_SHARE = 0.45; // ...and the letter picked is in about this share of the board's common words
 const BIG_WORD = 7; // Go Big: letters that make a word big...
-const BIG_WORDS_ON_BOARD = 15; // ...and how many common ones its board must hold
+const BIG_WORDS_ON_BOARD = 32; // ...and how many common ones its board must hold
 const TOP_WORDS = 5; // Top 5 Hunt: how many of the board's best words have to be found...
 const TOP_FINDERS = 3; // ...by at least this many different players
-const TILE_SHARE = 0.75; // Board Sweep: share of the tiles that the words have to pass through
-const LIGHTS_OUT_AT = Math.round(ROUND_SECONDS / 3); // Lights Out: seconds in when the letters vanish
+const TILE_SHARE = 0.9; // Board Sweep: share of the tiles that the words have to pass through
+const LIGHTS_OUT_AT = 20; // Lights Out: seconds in when the letters vanish
 const BULLSEYE_LETTERS = 100; // Bullseye: what the letters found have to add up to, exactly
 const OFFERED_GOALS = 4; // how many goals chat gets to choose between each time
 const MISSED_SECONDS = 9; // results page: the missed words first...
@@ -416,7 +416,7 @@ let mvp = null;
 // waived when not everyone can be asked to add something, and anything else it returns goes to the overlay.
 const GOALS = [
   // PACE: once you're in, you can't stop
-  { name: 'HEARTBEAT', task: `words, nobody goes ${HEARTBEAT_SECONDS}s without one`, target: 40,
+  { name: 'HEARTBEAT', task: `words, nobody goes ${HEARTBEAT_SECONDS}s without one`, target: 100,
     credit: ({ id, nickname, at }, seen) => {
       seen.players ||= new Map(); // player id -> their latest word
       const last = seen.players.get(id);
@@ -432,7 +432,7 @@ const GOALS = [
       return { note: left <= 15 && `${quietest.nickname}: ${left}s to find a word!` };
     } },
   // ORDER: every word has to hand over to the next, and nobody goes twice in a row
-  { name: 'WORD CHAIN', task: 'words, last letter starts next, take turns', target: 8, owes: 'a link',
+  { name: 'WORD CHAIN', task: 'words, last letter starts next, take turns', target: 15, owes: 'a link',
     credit: ({ id, word, nickname, at }, seen) => {
       const link = !seen.letter || (word[0] === seen.letter && id !== seen.id);
       // beaten to it: someone else used that letter moments ago, so this word is ignored
@@ -450,7 +450,7 @@ const GOALS = [
       note: best < target && snapped,
     }) },
   // RESTRAINT: a word using the red letter still scores for its finder, but costs the team a life
-  { name: 'BANNED LETTER', task: `words with no red letter, ${MAX_SLIPS} slips lose`, target: 25, owes: 'a clean word',
+  { name: 'BANNED LETTER', task: `words with no red letter, ${MAX_SLIPS} slips lose`, target: 75, owes: 'a clean word',
     bans: true,
     credit: ({ word, nickname }, seen) => {
       if (!word.includes(banned)) return 1;
@@ -464,7 +464,7 @@ const GOALS = [
       return { name: `NO ${letter}! ${'♥'.repeat(MAX_SLIPS - slips)}`, note: slips && `${slipper} used ${letter}!` };
     } },
   // SKILL: everyone has to pull out a long one
-  { name: 'GO BIG', task: `words of ${BIG_WORD}+ letters, everyone needs one`, target: 10, owes: `a ${BIG_WORD}+ letter word`,
+  { name: 'GO BIG', task: `words of ${BIG_WORD}+ letters, 2 from everyone`, target: 25, min: 2, owes: `2 words of ${BIG_WORD}+ letters`,
     fits: (words) => words.filter((w) => w.length >= BIG_WORD && common.has(w)).length >= BIG_WORDS_ON_BOARD,
     credit: ({ word }) => (word.length >= BIG_WORD ? 1 : 0) },
   // HUNT: the board's best words, which can't all go to one or two players
@@ -503,7 +503,7 @@ const GOALS = [
       waived: used.size === TILE_COUNT, // no tile left for anyone to add
     }) },
   // MEMORY: the letters vanish, and only words found after that count
-  { name: 'LIGHTS OUT', task: 'words from memory after lights out', target: 15, owes: 'a word in the dark',
+  { name: 'LIGHTS OUT', task: 'words in the dark, 3+ from everyone', target: 40, min: 3, owes: '3 words in the dark',
     credit: ({ at }) => (at >= LIGHTS_OUT_AT ? 1 : 0),
     judge: (_, { now }) => (now < LIGHTS_OUT_AT
       ? { note: `Memorise the board! Dark in ${LIGHTS_OUT_AT - now}s` }
@@ -531,7 +531,7 @@ const GOALS = [
 const short = (name) => ([...name].length > 14 ? `${[...name].slice(0, 13).join('')}…` : name);
 
 // where the round's claims leave a goal: progress, each player's share, and whether it is met or lost
-function goalStatus({ credit, judge, owes, target }) {
+function goalStatus({ credit, judge, owes, target, min = 1 }) {
   const seen = {};
   const shares = new Map();
   let total = 0;
@@ -542,8 +542,8 @@ function goalStatus({ credit, judge, owes, target }) {
   }
   const { name, progress = total, failed, note, waived, ...extra } =
     judge?.(seen, { target, now: ROUND_SECONDS - timeLeft }) || {};
-  // everyone who has found a word has to have added something
-  const owing = waived ? [] : [...roundScores.values()].filter((p) => !shares.get(p.id)).map((p) => short(p.nickname));
+  // everyone who has found a word has to have added something (min of it, where a goal asks for more)
+  const owing = waived ? [] : [...roundScores.values()].filter((p) => !(shares.get(p.id) >= min)).map((p) => short(p.nickname));
   const waiting = !owing.length ? ''
     : owing.length === 1 ? `${owing[0]} owes ${owes}`
     : `${owing[0]} +${owing.length - 1} owe ${owes}`;
