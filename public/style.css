@@ -241,10 +241,11 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 .tile.bonus-1 text, .tile.bonus-2 text { fill: #fff; }
 .tile text.bonus-tag { font: 900 17px 'Segoe UI', Arial, sans-serif; }
 
-/* Light Up the Board: tiles a found word has used. Blue tiles stay blue and take the gold edge.
+/* Banned Letter: the tiles to stay off. Blue tiles stay blue and take the red edge.
    (:where keeps these weaker than .lit, .comet and .volt, so claim animations still show) */
-.tile.gilded .hex { stroke: #f5c453; stroke-width: 7; }
-.tile.gilded:where(:not(.bonus-1, .bonus-2)) .hex { fill: url(#hexGold); stroke: #fff0c0; stroke-width: 4; }
+.tile.banned .hex { stroke: #ff3b3b; stroke-width: 7; }
+.tile.banned:where(:not(.bonus-1, .bonus-2)) .hex { fill: #b81d1d; stroke: #ffb3a8; stroke-width: 4; }
+.tile.banned:where(:not(.bonus-1, .bonus-2)) text { fill: #fff; }
 
 .tile.lit .hex {
   fill: #000;
@@ -646,6 +647,7 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 
 #goal.show { display: flex; }
 #goal.met { border-color: #f7e3a6; box-shadow: 0 0 30px rgba(245, 196, 83, 0.8); }
+#goal.failed { border-color: #ff5a4d; background: rgba(84, 18, 14, 0.94); box-shadow: 0 0 30px rgba(255, 59, 59, 0.55); }
 #goal .avatar { width: 70px; height: 70px; font-size: 32px; }
 #goal-avatar:empty { display: none; }
 #goal-text { flex: 1; min-width: 0; }
@@ -905,6 +907,7 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 .vote-name { font-size: 38px; }
 .vote-task { font: 700 26px/1.4 'Segoe UI', Arial, sans-serif; color: #9fe8d2; }
 .vote-count { font: 700 60px/1 'Bodoni MT', Didot, 'Playfair Display', Georgia, serif; color: #f5c453; }
+.vote-rule { margin-top: 26px; text-align: center; font: 700 28px/1.4 'Segoe UI', Arial, sans-serif; color: #ffb3a8; }
 
 #countdown .num {
   margin-top: 34px;

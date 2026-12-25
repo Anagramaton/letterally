@@ -123,6 +123,7 @@
       <h2>NEXT ROUND</h2>
       <h3>TYPE A NUMBER TO VOTE</h3>
       <div id="goal-list"></div>
+      <div class="vote-rule">Find a word and you're in. One player can sink it!</div>
       <div class="num" id="countdown-num">20</div>
     </div>
   </div>
@@ -149,7 +150,6 @@ let tileEls = new Map();
 let roundScores = new Map();
 let animChain = Promise.resolve();
 let epoch = 0; // invalidates queued animations on new round
-let gild = false; // this round's goal lights up the board, so found words turn their tiles gold
 
 // pointy-top axial -> pixel
 function hexToPixel(q, r) {
@@ -248,25 +248,29 @@ function addRoundPoints({ nickname, avatar, points }) {
 }
 
 // ---------- Team goal ----------
-// the bar under the board: progress towards the goal, then the MVP once the double-points time starts
+// the bar under the board: progress towards the goal (or why it is lost), then the MVP once the
+// double-points time starts
 function showGoal(goal) {
   const mvp = goal?.mvp;
-  gild = Boolean(goal?.gild);
+  const lost = goal?.failed;
   stage.classList.toggle('bonus', Boolean(mvp));
+  // Banned Letter: the tiles holding it are red while the goal is still alive
+  for (const g of tileEls.values()) {
+    g.classList.toggle('banned', Boolean(goal?.banned) && !lost && g.dataset.letters.includes(goal.banned));
+  }
   const bar = $('goal');
   bar.classList.toggle('show', Boolean(goal));
   const avatar = $('goal-avatar');
   if (!mvp) avatar.replaceChildren();
   else if (!avatar.firstChild) avatar.append(makeAvatar(mvp.avatar, mvp.nickname));
   if (!goal) return;
-  const met = goal.progress >= goal.target;
-  bar.classList.toggle('met', met);
-  bar.style.setProperty('--done', Math.min(1, goal.progress / goal.target));
-  $('goal-name').textContent = mvp ? 'DOUBLE POINTS!' : goal.name;
+  bar.classList.toggle('met', goal.met);
+  bar.classList.toggle('failed', Boolean(lost));
+  bar.style.setProperty('--done', lost ? 0 : Math.min(1, goal.progress / goal.target));
+  $('goal-name').textContent = mvp ? 'DOUBLE POINTS!' : lost ? 'GOAL LOST' : goal.name;
   $('goal-task').textContent = mvp ? `MVP ${mvp.nickname} +${mvp.points}`
-    : met ? 'UNLOCKED! Double points when time is up'
-    : `${goal.target} ${goal.task}`;
-  $('goal-count').textContent = mvp ? '2×' : `${Math.min(goal.progress, goal.target)} / ${goal.target}`;
+    : lost || goal.note || (goal.met ? 'On track! Hold it until time is up' : `${goal.target} ${goal.task}`);
+  $('goal-count').textContent = mvp ? '2×' : lost ? '✖' : `${Math.min(goal.progress, goal.target)} / ${goal.target}`;
 }
 
 // the vote screen's numbered goals; whichever is ahead glows
@@ -325,6 +329,7 @@ function renderBoard(tiles) {
     const hash = Math.imul((t.q * 73856093) ^ (t.r * 19349663), 2654435761) >>> 16;
     const g = document.createElementNS(NS, 'g');
     g.setAttribute('class', `tile ${t.bonus ? `bonus-${t.bonus}` : `mat-${ENAMELS[hash % 10]}`}`);
+    g.dataset.letters = t.letter.toLowerCase();
     const poly = document.createElementNS(NS, 'polygon');
     poly.setAttribute('class', 'hex');
     poly.setAttribute('points', hexPoints(x, y, R));
@@ -582,7 +587,6 @@ function addWord(w, still) {
   placeWord(el);
 
   addRoundPoints(w);
-  if (gild) for (const c of w.path) tileEls.get(`${c.q},${c.r}`)?.classList.add('gilded');
 }
 
 function setCounter(found, total) {
@@ -879,7 +883,7 @@ function resetRound(data) {
   roundScores = new Map();
   liveList.clear();
   showDaily(data.leaderboard);
-  showGoal(data.goal); // before any words are replayed, so they know whether to light tiles
+  showGoal(data.goal);
   setCounter(data.foundWords || 0, data.totalWords || 0);
   setTimer(data.timeLeft, true);
 }
@@ -897,7 +901,10 @@ socket.on('syncState', (data) => {
 
 socket.on('board', (data) => resetRound(data));
 
-socket.on('timer', ({ timeLeft }) => setTimer(timeLeft, false));
+socket.on('timer', ({ timeLeft, goal }) => {
+  setTimer(timeLeft, false);
+  showGoal(goal); // Heartbeat counts down between words
+});
 
 socket.on('wordClaimed', (d) => {
   addWord(d);

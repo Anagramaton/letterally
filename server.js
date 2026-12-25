@@ -15,6 +15,12 @@ const VOTE_SECONDS = Number(process.env.VOTE_SECONDS) || 20; // chat picks the t
 const BONUS_SECONDS = Number(process.env.BONUS_SECONDS) || 45; // extra time earned by reaching the goal...
 const BONUS_MULTIPLIER = 2; // ...in which every word is worth this much more
 const MVP_POINTS = 500; // for whoever did the most towards a goal that was reached
+const HEARTBEAT_SECONDS = Number(process.env.HEARTBEAT_SECONDS) || 45; // Heartbeat: longest a player may go without a word
+const LINK_GRACE_SECONDS = 5; // Word Chain: a word beaten to its letter by this little is let off (chat lag)
+const MAX_SLIPS = 3; // Banned Letter: this many words using it and the goal is lost...
+const BANNED_SHARE = 0.45; // ...and the letter picked is in about this share of the board's common words
+const BIG_WORD = 7; // Go Big: letters that make a word big...
+const BIG_WORDS_ON_BOARD = 15; // ...and how many common ones its board must hold
 const MISSED_SECONDS = 9; // results page: the missed words first...
 const PODIUM_SECONDS = 10; // ...then the winners podium (about 3s to animate in, 7s to look at)...
 const ALLTIME_SECONDS = 9; // ...then the all-time leaderboard...
@@ -72,8 +78,8 @@ async function loadWords() {
   console.log(`Loaded ${count} words into trie`);
 }
 
-// words most people know (SCOWL frequency levels up to 35). The missed list and the Top 10 Hunt
-// stick to these; any word in the trie can still be claimed.
+// words most people know (SCOWL frequency levels up to 35). The missed list and the team goals' board
+// checks stick to these; any word in the trie can still be claimed.
 const common = new Set(['english', 'english/american', 'english/british']
   .flatMap((dialect) => [10, 20, 35].flatMap((level) => wordlists[`${dialect}/${level}`])));
 
@@ -319,44 +325,116 @@ let resultsAt = 0; // lets an overlay that reloads mid-results join at the right
 let countdownLeft = 0;
 let votes = new Map(); // player id -> index into GOALS
 let goal = null; // the team goal chat voted for
-let target = 0; // what this round's goal has to reach
-let topWords = new Set(); // the 10 best common words on this board
+let banned = ''; // the letter Banned Letter forbids on this board
 let bonus = false; // the goal was reached and the double-points time is running
 let mvp = null;
 
 // ---------- Team goals ----------
-// Chat votes for one before each round. credit() is how far one claimed word moves it along (seen is
-// scratch space for one pass over the round's claims); whoever was credited the most is the MVP.
+// Chat votes for one before each round. Each tests something different (pace, order, restraint, skill)
+// and any one player can sink it: reaching the target only counts if everyone who has found a word has
+// also added something to the goal.
+// credit() is what one word adds (seen is scratch space for one pass over the round's claims, oldest
+// first); whoever adds the most is the MVP. judge() reads the finished pass: why the goal is lost, what
+// the bar should say right now, or the progress when it isn't just the credit added up.
 const GOALS = [
-  { name: 'ALL HANDS', task: 'different players find a word', target: 8,
-    credit: ({ id }, seen) => (seen.has(id) ? 0 : (seen.add(id), 1)) },
-  { name: 'WORD METER', task: 'words found together', target: 50, credit: () => 1 },
-  { name: 'LIGHT UP THE BOARD', task: 'of the 37 tiles lit up', target: 32, gild: true,
-    credit: ({ path }, seen) => path.filter((c) => !seen.has(key(c.q, c.r)) && seen.add(key(c.q, c.r))).length },
-  { name: 'TOP 10 HUNT', task: 'of the 10 best words found', target: 3, credit: ({ word }) => (topWords.has(word) ? 1 : 0) },
+  // PACE: once you're in, you can't stop
+  { name: 'HEARTBEAT', task: `words, nobody goes ${HEARTBEAT_SECONDS}s without one`, target: 40,
+    credit: ({ id, nickname, at }, seen) => {
+      seen.players ||= new Map(); // player id -> their latest word
+      const last = seen.players.get(id);
+      // came back too late: remember whoever stopped first (the oldest last word)
+      if (last && at - last.at > HEARTBEAT_SECONDS && !(seen.dead?.at < last.at)) seen.dead = last;
+      seen.players.set(id, { nickname, at });
+      return 1;
+    },
+    judge: ({ players = new Map(), dead }, { now }) => {
+      const [quietest] = [dead, ...players.values()].filter(Boolean).sort((a, b) => a.at - b.at);
+      const left = quietest && HEARTBEAT_SECONDS - (now - quietest.at);
+      if (dead || left < 0) return { failed: `${quietest.nickname} went quiet` };
+      return { note: left <= 15 && `${quietest.nickname}: ${left}s to find a word!` };
+    } },
+  // ORDER: every word has to hand over to the next, and nobody goes twice in a row
+  { name: 'WORD CHAIN', task: 'words, last letter starts next, take turns', target: 8, owes: 'a link',
+    credit: ({ id, word, nickname, at }, seen) => {
+      const link = !seen.letter || (word[0] === seen.letter && id !== seen.id);
+      // beaten to it: someone else used that letter moments ago, so this word is ignored
+      if (!link && id !== seen.id && word[0] === seen.before && at - seen.at <= LINK_GRACE_SECONDS) return 0;
+      seen.snapped = !link && `${nickname} ${id === seen.id ? 'went twice' : 'broke it'}!`;
+      seen.length = link ? (seen.length || 0) + 1 : 1; // a wrong word starts a new chain
+      seen.best = Math.max(seen.best || 0, seen.length);
+      Object.assign(seen, { before: seen.letter, letter: word.at(-1), id, at });
+      return link ? 1 : 0;
+    },
+    // once the chain has been long enough it is banked, and can't be broken any more
+    judge: ({ best = 0, length = 0, letter, snapped }, { target }) => ({
+      name: letter && `NEXT LETTER: ${letter.toUpperCase()}`,
+      progress: best >= target ? target : length,
+      note: best < target && snapped,
+    }) },
+  // RESTRAINT: a word using the red letter still scores for its finder, but costs the team a life
+  { name: 'BANNED LETTER', task: `words with no red letter, ${MAX_SLIPS} slips lose`, target: 25, owes: 'a clean word',
+    bans: true,
+    credit: ({ word, nickname }, seen) => {
+      if (!word.includes(banned)) return 1;
+      seen.slips = (seen.slips || 0) + 1;
+      if (seen.slips <= MAX_SLIPS) seen.slipper = nickname;
+      return 0;
+    },
+    judge: ({ slips = 0, slipper }) => {
+      const letter = banned.toUpperCase();
+      if (slips >= MAX_SLIPS) return { failed: `${slipper} used ${letter}. Out of lives!` };
+      return { name: `NO ${letter}! ${'♥'.repeat(MAX_SLIPS - slips)}`, note: slips && `${slipper} used ${letter}!` };
+    } },
+  // SKILL: everyone has to pull out a long one
+  { name: 'GO BIG', task: `words of ${BIG_WORD}+ letters, everyone needs one`, target: 10, owes: `a ${BIG_WORD}+ letter word`,
+    fits: (words) => words.filter((w) => w.length >= BIG_WORD && common.has(w)).length >= BIG_WORDS_ON_BOARD,
+    credit: ({ word }) => (word.length >= BIG_WORD ? 1 : 0) },
 ];
 
-// how far the round's claims have moved a goal, and each player's share of that
-function goalProgress({ credit }) {
-  const seen = new Set();
+// TikTok names run long, and the goal bar only has room for the start of one
+const short = (name) => ([...name].length > 14 ? `${[...name].slice(0, 13).join('')}…` : name);
+
+// where the round's claims leave a goal: progress, each player's share, and whether it is met or lost
+function goalStatus({ credit, judge, owes, target }) {
+  const seen = {};
   const shares = new Map();
-  let progress = 0;
+  let total = 0;
   for (const claim of claimed.values()) {
-    const n = credit(claim, seen);
-    progress += n;
+    const n = credit({ ...claim, nickname: short(claim.nickname) }, seen);
+    total += n;
     shares.set(claim.id, (shares.get(claim.id) || 0) + n);
   }
-  return { progress, shares };
+  // everyone who has found a word has to have added something
+  const owing = [...roundScores.values()].filter((p) => !shares.get(p.id)).map((p) => short(p.nickname));
+  const { name, progress = total, failed, note } =
+    judge?.(seen, { target, now: ROUND_SECONDS - timeLeft }) || {};
+  const waiting = !owing.length ? ''
+    : owing.length === 1 ? `${owing[0]} owes ${owes}`
+    : `${owing[0]} +${owing.length - 1} owe ${owes}`;
+  return {
+    shares,
+    name,
+    progress,
+    failed,
+    // once the target is reached, who is still holding it up matters most
+    note: (progress >= target && waiting) || note || waiting,
+    met: !failed && !owing.length && progress >= target,
+  };
+}
+
+// the letter in closest to BANNED_SHARE of these words, so dodging it takes care without being hopeless
+function pickBanned(words) {
+  const off = (letter) => Math.abs(words.filter((w) => w.includes(letter)).length / words.length - BANNED_SHARE);
+  return [...'abcdefghijklmnopqrstuvwxyz'].reduce((best, letter) => (off(letter) < off(best) ? letter : best));
 }
 
 // what the overlay shows about this round's goal (nothing while voting)
-const goalView = () => goal && {
-  name: goal.name,
-  task: goal.task,
-  gild: goal.gild,
-  target,
-  progress: goalProgress(goal).progress,
-  mvp: bonus ? mvp : null,
+const goalView = () => {
+  if (!goal) return null;
+  const { name, task, target, bans } = goal;
+  if (bonus) return { name, task, target, progress: target, met: true, mvp };
+  const { shares, name: headline, ...status } = goalStatus(goal);
+  return { task, target, banned: bans ? banned : undefined, ...status, name: headline || name };
 };
 
 const voteView = () => ({
@@ -382,7 +460,7 @@ function votedGoal() {
 
 // the player credited with the most towards the goal; a tie goes to more points this round
 function payMvp() {
-  const { shares } = goalProgress(goal);
+  const { shares } = goalStatus(goal);
   const best = [...roundScores.values()]
     .sort((a, b) => shares.get(b.id) - shares.get(a.id) || b.points - a.points)[0];
   if (!isTest(best.id)) {
@@ -431,7 +509,7 @@ function runClock(seconds) {
   clearInterval(tick);
   tick = setInterval(() => {
     timeLeft--;
-    io.emit('timer', { timeLeft });
+    io.emit('timer', { timeLeft, goal: goalView() }); // Heartbeat can run out between words
     if (timeLeft <= 0) {
       clearInterval(tick);
       if (bonus) endRound();
@@ -446,18 +524,12 @@ function startRound(chosen) {
     tiles = buildBoard();
     solutions = solve(tiles);
     attempts++;
-  } while (solutions.size < MIN_WORDS && attempts < 500);
+    // some goals also need the board to be able to carry them
+  } while ((solutions.size < MIN_WORDS || chosen.fits?.([...solutions.keys()]) === false) && attempts < 500);
   claimed = new Map();
   roundScores = new Map();
   goal = chosen;
-  // lighting tiles can't ask for more of them than this board's words pass through
-  target = goal.gild
-    ? Math.min(goal.target, new Set([...solutions.values()].flat().map((c) => key(c.q, c.r))).size)
-    : goal.target;
-  topWords = new Set([...solutions.keys()]
-    .filter((w) => common.has(w))
-    .sort((a, b) => wordPoints(b, solutions.get(b)) - wordPoints(a, solutions.get(a)))
-    .slice(0, 10));
+  banned = pickBanned([...solutions.keys()].filter((w) => common.has(w)));
   state = 'playing';
   console.log(`New round: ${goal.name}, ${solutions.size} words (${attempts} boards tried)`);
   runClock(ROUND_SECONDS);
@@ -467,8 +539,8 @@ function startRound(chosen) {
 // the main clock has run out: a reached goal earns double-points time, otherwise the round is over
 function finishMain() {
   // every goal's numbers, voted for or not, to help tune the targets
-  console.log(`Goal progress: ${GOALS.map((g) => `${g.name} ${goalProgress(g).progress}/${g.target}`).join(', ')}`);
-  if (goalProgress(goal).progress < target) return endRound();
+  console.log(`Goal progress: ${GOALS.map((g) => `${g.name} ${goalStatus(g).progress}/${g.target}`).join(', ')}`);
+  if (!goalStatus(goal).met) return endRound();
   bonus = true;
   payMvp();
   runClock(BONUS_SECONDS);
@@ -518,7 +590,8 @@ function handleComment({ userId, uniqueId, nickname, profilePictureUrl, comment 
   const multiplier = (1 + bonusCount(path)) * boost;
   const points = wordPoints(word, path) * boost;
   const user = { id, uniqueId, nickname: nickname || uniqueId, avatar: profilePictureUrl || '' };
-  claimed.set(word, { word, id, points, nickname: user.nickname, avatar: user.avatar, path });
+  const at = ROUND_SECONDS - timeLeft; // seconds into the round, for the goals that care about timing
+  claimed.set(word, { word, id, points, nickname: user.nickname, avatar: user.avatar, path, at });
   addPoints(user, points, 1);
 
   io.emit('wordClaimed', {
