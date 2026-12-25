@@ -205,7 +205,7 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 /* ---------- Board ---------- */
 #board-wrap {
   position: absolute;
-  top: 610px;
+  top: 520px;
   left: 0;
   width: 1080px;
   height: 760px;
@@ -634,33 +634,33 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 #scoreboards .pts { grid-column: 3; font-size: 24px; }
 #scoreboards .words { grid-column: 4; font: 700 16px/1 'Segoe UI', Arial, sans-serif; letter-spacing: 0.08em; color: #9fe8d2; white-space: nowrap; }
 
-/* ---------- Team goal: one line above the board and a matching one under it ---------- */
+/* ---------- Team goal: written into the board's frame, the goal in its top edge and progress in its bottom edge ---------- */
 #goal { display: none; }
 #goal.show { display: contents; }
+/* each line is only as wide as its words, on a dark backing that breaks the frame around them */
 .goal-line {
   position: absolute;
-  left: 20px;
-  right: 20px;
-  height: 74px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 1040px;
+  height: 64px;
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: 18px;
-  padding: 0 30px;
-  border-radius: 37px;
-  border: 3px solid rgba(232, 194, 122, 0.55);
-  background: rgba(10, 29, 32, 0.9);
+  padding: 0 22px;
+  border-radius: 32px;
+  border: 3px solid transparent;
+  background: #0b171b;
   z-index: 10;
 }
-#goal-top { top: 428px; }
-/* --done (0 to 1) is how far the goal is along: that much of the lower line is filled gold */
-#goal-bottom { top: 1478px; background: linear-gradient(90deg, rgba(200, 150, 74, 0.55) calc(var(--done, 0) * 100%), rgba(10, 29, 32, 0.9) 0); }
+#goal-top { top: 431px; }
+#goal-bottom { top: 1305px; }
 #goal.met .goal-line { border-color: #f7e3a6; box-shadow: 0 0 30px rgba(245, 196, 83, 0.8); }
-#goal.failed .goal-line { border-color: #ff5a4d; background: rgba(84, 18, 14, 0.94); box-shadow: 0 0 30px rgba(255, 59, 59, 0.55); }
+#goal.failed .goal-line { border-color: #ff5a4d; background: #54120e; box-shadow: 0 0 30px rgba(255, 59, 59, 0.55); }
 #goal .avatar { width: 62px; height: 62px; font-size: 28px; }
 #goal-avatar:empty, #goal-task:empty { display: none; }
 #goal-name, #goal-task { min-width: 0; overflow: hidden; white-space: nowrap; }
-#goal-name { flex: 1; text-align: center; }
 #goal-task { font-family: 'Segoe UI', Arial, sans-serif; font-weight: 700; color: #eafff7; }
 #goal-count { flex: none; font-size: 44px; color: #f5c453; white-space: nowrap; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.75); }
 
@@ -860,7 +860,7 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 #stage.epic::after {
-  top: 990px; /* board centre */
+  top: 900px; /* board centre */
   width: 2400px;
   height: 2400px;
   margin: -1200px 0 0 -1200px;

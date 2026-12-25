@@ -254,7 +254,7 @@ function fitLine(el, max) {
   while (el.scrollWidth > el.clientWidth && --size > 18);
 }
 
-// the goal above the board, and under it progress towards the goal (or why it is lost), then the MVP once the
+// the goal in the top edge of the board's frame, its progress in the bottom edge: progress towards the goal (or why it is lost), then the MVP once the
 // double-points time starts
 function showGoal(goal) {
   const mvp = goal?.mvp;
@@ -417,11 +417,11 @@ function comet(a, b, duration) {
 // ---------- Found words: a scattered cloud over every empty part of the screen ----------
 // Free spots fill first, then everything shrinks a step at a time, and once MIN_SCALE is full too,
 // new words stack off centre on the oldest ones. Words are never removed.
-const BOARD_CY = 610 + CY;             // board center in stage coordinates
+const BOARD_CY = 520 + CY;             // board center in stage coordinates
 const RING_R = 420 * BOARD_SCALE + 14; // hugs the timer ring, which is drawn over the words
 const WORDS_BOX = { x0: 8, x1: 1072, y0: 8, y1: 1912 };
 // [left, top, right, bottom] on the stage
-const TAKEN = [[20, 428, 1060, 502], [20, 1478, 1060, 1552], [392, 1642, 1080, 1920]]; // the two goal lines, score lists
+const TAKEN = [[20, 428, 1060, 498], [20, 1302, 1060, 1372], [392, 1642, 1080, 1920]]; // the two goal lines, score lists
 const LATE = [[60, 264, 1020, 424], [0, 1642, 392, 1920]];     // under the banner and TikTok chat: used last
 const WORD_PX = 32;       // size of a 4 letter word before any shrinking
 const LEN_GROWTH = 0.045; // each extra letter is this much bigger
