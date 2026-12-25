@@ -66,6 +66,15 @@
     </svg>
   </div>
 
+  <div id="goal">
+    <div id="goal-avatar"></div>
+    <div id="goal-text">
+      <div id="goal-name"></div>
+      <div id="goal-task"></div>
+    </div>
+    <div id="goal-count"></div>
+  </div>
+
   <div id="scoreboards">
     <div><h3>THIS ROUND</h3><div class="score-window"><div id="live-scores"></div></div></div>
     <div><h3>TODAY</h3><div class="score-window"><div id="daily-scores"></div></div></div>
@@ -97,15 +106,25 @@
     </div>
   </div>
 
-  <div id="alltime" class="panel">
+  <div id="alltime" class="panel ranking">
     <h2>ALL TIME</h2>
     <h3>TOP PLAYERS EVER</h3>
     <div id="alltime-list"></div>
   </div>
 
+  <div id="mvps" class="panel ranking">
+    <h2>TOP MVPS</h2>
+    <h3>TEAM GOAL HEROES</h3>
+    <div id="mvps-list"></div>
+  </div>
+
   <div id="countdown">
-    <div class="label">NEXT ROUND IN</div>
-    <div class="num" id="countdown-num">3</div>
+    <div class="panel">
+      <h2>NEXT ROUND</h2>
+      <h3>TYPE A NUMBER TO VOTE</h3>
+      <div id="goal-list"></div>
+      <div class="num" id="countdown-num">20</div>
+    </div>
   </div>
 </div>
 
@@ -130,6 +149,7 @@ let tileEls = new Map();
 let roundScores = new Map();
 let animChain = Promise.resolve();
 let epoch = 0; // invalidates queued animations on new round
+let gild = false; // this round's goal lights up the board, so found words turn their tiles gold
 
 // pointy-top axial -> pixel
 function hexToPixel(q, r) {
@@ -219,6 +239,46 @@ const dailyList = scrollingList($('daily-scores'));
 function showRound() {
   const players = [...roundScores.values()].sort((a, b) => b.points - a.points).slice(0, 10);
   liveList.update(() => players.map(rankRow));
+}
+
+function addRoundPoints({ nickname, avatar, points }) {
+  const player = roundScores.get(nickname) || { nickname, avatar, points: 0 };
+  player.points += points;
+  roundScores.set(nickname, player);
+}
+
+// ---------- Team goal ----------
+// the bar under the board: progress towards the goal, then the MVP once the double-points time starts
+function showGoal(goal) {
+  const mvp = goal?.mvp;
+  gild = Boolean(goal?.gild);
+  stage.classList.toggle('bonus', Boolean(mvp));
+  const bar = $('goal');
+  bar.classList.toggle('show', Boolean(goal));
+  const avatar = $('goal-avatar');
+  if (!mvp) avatar.replaceChildren();
+  else if (!avatar.firstChild) avatar.append(makeAvatar(mvp.avatar, mvp.nickname));
+  if (!goal) return;
+  const met = goal.progress >= goal.target;
+  bar.classList.toggle('met', met);
+  bar.style.setProperty('--done', Math.min(1, goal.progress / goal.target));
+  $('goal-name').textContent = mvp ? 'DOUBLE POINTS!' : goal.name;
+  $('goal-task').textContent = mvp ? `MVP ${mvp.nickname} +${mvp.points}`
+    : met ? 'UNLOCKED! Double points when time is up'
+    : `${goal.target} ${goal.task}`;
+  $('goal-count').textContent = mvp ? '2×' : `${Math.min(goal.progress, goal.target)} / ${goal.target}`;
+}
+
+// the vote screen's numbered goals; whichever is ahead glows
+function showVotes({ goals }) {
+  const most = Math.max(...goals.map((g) => g.votes));
+  $('goal-list').replaceChildren(...goals.map((g, i) => {
+    const row = make('live-row' + (g.votes && g.votes === most ? ' leading' : ''));
+    const text = make('vote-text');
+    text.append(make('vote-name', g.name), make('vote-task', `${g.target} ${g.task}`));
+    row.append(make('rank', i + 1, 'span'), text, make('vote-count', g.votes, 'span'));
+    return row;
+  }));
 }
 
 // today's top 10, from the server's saved daily leaderboard (already sorted by points)
@@ -343,7 +403,7 @@ const BOARD_CY = 520 + CY;             // board center in stage coordinates
 const RING_R = 420 * BOARD_SCALE + 14; // hugs the timer ring, which is drawn over the words
 const WORDS_BOX = { x0: 8, x1: 1072, y0: 8, y1: 1912 };
 // [left, top, right, bottom] on the stage
-const TAKEN = [[390, 420, 690, 505], [392, 1642, 1080, 1920]]; // found/total counter, score lists
+const TAKEN = [[390, 420, 690, 505], [180, 1355, 900, 1470], [392, 1642, 1080, 1920]]; // found/total counter, goal bar, score lists
 const LATE = [[60, 264, 1020, 424], [0, 1642, 392, 1920]];     // under the banner and TikTok chat: used last
 const WORD_PX = 32;       // size of a 4 letter word before any shrinking
 const LEN_GROWTH = 0.045; // each extra letter is this much bigger
@@ -521,9 +581,8 @@ function addWord(w, still) {
   $('words-grid').append(el);
   placeWord(el);
 
-  const player = roundScores.get(w.nickname) || { nickname: w.nickname, avatar: w.avatar, points: 0 };
-  player.points += w.points;
-  roundScores.set(w.nickname, player);
+  addRoundPoints(w);
+  if (gild) for (const c of w.path) tileEls.get(`${c.q},${c.r}`)?.classList.add('gilded');
 }
 
 function setCounter(found, total) {
@@ -569,20 +628,30 @@ function hideOverlays() {
   $('countdown').classList.remove('show');
 }
 
-// third results page: points, words and games won since tracking began, ranked by points
-function showAllTime(players) {
+// a ranked table with its column headings, for the last two results pages
+function showRanking(list, labels, rows, empty) {
   const head = make('alltime-head');
-  head.append(...['PLAYER', 'POINTS', 'WORDS', 'WINS'].map((label) => make('', label, 'span')));
-  const rows = players.map((p, i) => {
-    const row = rankRow({ ...p, points: p.points.toLocaleString('en-US') }, i);
-    row.style.setProperty('--i', i);
-    row.append(make('words', p.words.toLocaleString('en-US'), 'span'), make('wins', p.wins || 0, 'span'));
-    return row;
-  });
-  $('alltime-list').replaceChildren(...(rows.length ? [head, ...rows] : [make('empty', 'No scores yet!')]));
+  head.append(...labels.map((label) => make('', label, 'span')));
+  rows.forEach((row, i) => row.style.setProperty('--i', i));
+  list.replaceChildren(...(rows.length ? [head, ...rows] : [make('empty', empty)]));
 }
 
-// three pages: the missed words, the winners podium, then the all-time leaderboard (the timing is all in style.css)
+// third results page: points, words and games won since tracking began, ranked by points
+function showAllTime(players) {
+  showRanking($('alltime-list'), ['PLAYER', 'POINTS', 'WORDS', 'WINS'], players.map((p, i) => {
+    const row = rankRow({ ...p, points: p.points.toLocaleString('en-US') }, i);
+    row.append(make('words', p.words.toLocaleString('en-US'), 'span'), make('wins', p.wins || 0, 'span'));
+    return row;
+  }), 'No scores yet!');
+}
+
+// fourth results page: who has been MVP of a team goal most often
+function showMvps(players) {
+  const rows = players.map((p, i) => rankRow({ ...p, points: p.mvps }, i));
+  showRanking($('mvps-list'), ['PLAYER', 'MVPS'], rows, 'No MVPs yet. Reach a team goal!');
+}
+
+// four pages: the missed words, the winners podium, the all-time leaderboard, then the top MVPs (the timing is all in style.css)
 function showSummary(data) {
   const summary = $('summary');
   summary.classList.remove('show');
@@ -590,7 +659,10 @@ function showSummary(data) {
   // negative when an overlay joins mid-results: CSS then starts that far into the sequence
   stage.style.setProperty('--swap', `${(data.missedSeconds ?? 7) - (data.elapsed || 0)}s`);
   stage.style.setProperty('--swap-alltime', `${(data.missedSeconds ?? 7) + (data.podiumSeconds ?? 10) - (data.elapsed || 0)}s`);
+  stage.style.setProperty('--swap-mvps',
+    `${(data.missedSeconds ?? 7) + (data.podiumSeconds ?? 10) + (data.alltimeSeconds ?? 9) - (data.elapsed || 0)}s`);
   showAllTime(data.allTime || []);
+  showMvps(data.mvps || []);
 
   const podium = $('podium');
   if (data.topScorers.length) {
@@ -618,10 +690,12 @@ function showSummary(data) {
   while (list.scrollHeight > list.clientHeight && list.lastChild) list.lastChild.remove();
 }
 
-function showCountdown(n) {
+function showCountdown(data) {
   $('summary').classList.remove('show');
+  showGoal(null);
+  showVotes(data);
   const num = $('countdown-num');
-  num.textContent = n;
+  num.textContent = data.seconds;
   num.style.animation = 'none';
   void num.offsetWidth;
   num.style.animation = '';
@@ -805,6 +879,7 @@ function resetRound(data) {
   roundScores = new Map();
   liveList.clear();
   showDaily(data.leaderboard);
+  showGoal(data.goal); // before any words are replayed, so they know whether to light tiles
   setCounter(data.foundWords || 0, data.totalWords || 0);
   setTimer(data.timeLeft, true);
 }
@@ -813,6 +888,7 @@ socket.on('syncState', (data) => {
   resetRound(data);
   if (data.claimed) {
     for (const w of data.claimed) addWord(w, true);
+    if (data.goal?.mvp) addRoundPoints(data.goal.mvp);
     showRound(); // once, after the replay, so the list starts out complete
   }
   if (data.state === 'results' && data.roundEnd) showSummary(data.roundEnd);
@@ -827,8 +903,24 @@ socket.on('wordClaimed', (d) => {
   addWord(d);
   showRound();
   showDaily(d.leaderboard);
+  showGoal(d.goal);
   setCounter(d.foundWords, d.totalWords);
   enqueueClaim(d);
+});
+
+// the goal was reached: the timer ring refills for the double-points time, and the MVP is paid
+socket.on('bonus', (d) => {
+  cancelClaims(); // a word animation still queued would wipe the shout
+  roundSeconds = d.seconds;
+  setTimer(d.seconds, true);
+  showGoal(d.goal);
+  addRoundPoints(d.goal.mvp);
+  showRound();
+  showDaily(d.leaderboard);
+  showNice('DOUBLE!');
+  fanfare(true);
+  confetti(110);
+  animChain = sleep(2000); // words claimed now wait their turn until the shout is over
 });
 
 socket.on('roundEnd', (data) => {
@@ -837,7 +929,8 @@ socket.on('roundEnd', (data) => {
   showSummary(data);
 });
 
-socket.on('countdown', ({ seconds }) => showCountdown(seconds));
+socket.on('countdown', (data) => showCountdown(data));
+socket.on('votes', showVotes);
 
 // ---------- Sound effects ----------
 // synthesized on the spot (no files to load), through the same AudioContext as the music

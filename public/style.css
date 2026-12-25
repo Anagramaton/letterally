@@ -241,6 +241,11 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 .tile.bonus-1 text, .tile.bonus-2 text { fill: #fff; }
 .tile text.bonus-tag { font: 900 17px 'Segoe UI', Arial, sans-serif; }
 
+/* Light Up the Board: tiles a found word has used. Blue tiles stay blue and take the gold edge.
+   (:where keeps these weaker than .lit, .comet and .volt, so claim animations still show) */
+.tile.gilded .hex { stroke: #f5c453; stroke-width: 7; }
+.tile.gilded:where(:not(.bonus-1, .bonus-2)) .hex { fill: url(#hexGold); stroke: #fff0c0; stroke-width: 4; }
+
 .tile.lit .hex {
   fill: #000;
   stroke: #000;
@@ -501,6 +506,9 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
   filter: drop-shadow(0 0 8px rgba(127, 224, 196, 0.6));
 }
 
+/* the ring turns solid gold for the double-points time */
+#stage.bonus #bar-fill { stroke: #f5c453; filter: drop-shadow(0 0 16px #f5c453); }
+
 /* ember riding the burning tip; swells into a countdown orb for the last 5 seconds */
 #fuse { transition: transform 1s linear; }
 
@@ -618,10 +626,39 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 #scoreboards .pts { grid-column: 3; font-size: 24px; }
 #scoreboards .words { grid-column: 4; font: 700 16px/1 'Segoe UI', Arial, sans-serif; letter-spacing: 0.08em; color: #9fe8d2; white-space: nowrap; }
 
+/* ---------- Team goal bar (between the board and the score lists) ---------- */
+#goal {
+  position: absolute;
+  left: 190px;
+  right: 190px;
+  top: 1362px;
+  height: 100px;
+  display: none;
+  align-items: center;
+  gap: 18px;
+  padding: 0 30px;
+  border-radius: 50px;
+  border: 3px solid rgba(232, 194, 122, 0.55);
+  /* --done (0 to 1) is how far the goal is along: that much of the bar is filled gold */
+  background: linear-gradient(90deg, rgba(200, 150, 74, 0.55) calc(var(--done, 0) * 100%), rgba(10, 29, 32, 0.9) 0);
+  z-index: 10;
+}
+
+#goal.show { display: flex; }
+#goal.met { border-color: #f7e3a6; box-shadow: 0 0 30px rgba(245, 196, 83, 0.8); }
+#goal .avatar { width: 70px; height: 70px; font-size: 32px; }
+#goal-avatar:empty { display: none; }
+#goal-text { flex: 1; min-width: 0; }
+#goal-name, #goal-task { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#goal-name { font-size: 30px; }
+#goal-task { font: 700 22px/1.4 'Segoe UI', Arial, sans-serif; color: #eafff7; }
+#goal-count { font-size: 40px; color: #f5c453; white-space: nowrap; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.75); }
+
 /* ---------- Results + countdown ---------- */
-/* Results are three pages: the missed words (#summary), which fades out after --swap seconds, then the
+/* Results are four pages: the missed words (#summary), which fades out after --swap seconds, then the
    winners podium (#leaders), which fades in while gliding from the top of the screen to the middle, and
-   after --swap-alltime seconds the all-time leaderboard (#alltime), which glides in the same way. */
+   after --swap-alltime seconds the all-time leaderboard (#alltime), which glides in the same way, as
+   does the top MVPs (#mvps) after --swap-mvps seconds. */
 
 /* enamel panel with a gold edge: gold chamfered shape, enamel chamfered shape inset 4px, gold hairline inset 14px */
 .panel {
@@ -670,7 +707,7 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 /* smaller version for the column headings; must stay after the shared h3 rule above */
 #scoreboards h3 { gap: 10px; margin-bottom: 8px; font-size: 20px; font-weight: 700; }
 
-#summary, #alltime {
+#summary, .ranking {
   position: absolute;
   inset: 215px 50px 260px;
   z-index: 40;
@@ -723,7 +760,15 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
     glide-down 1s cubic-bezier(0.45, 0, 0.2, 1) calc(var(--swap, 7s) + 0.6s) both,
     fade-out 0.6s var(--swap-alltime, 17s) forwards;
 }
-#summary.show ~ #alltime { display: flex; animation: glide-down 1s cubic-bezier(0.45, 0, 0.2, 1) calc(var(--swap-alltime, 17s) + 0.6s) both; }
+/* --page-in is when each of the two ranked tables takes over */
+#alltime { --page-in: var(--swap-alltime, 17s); }
+#mvps { --page-in: var(--swap-mvps, 26s); }
+#summary.show ~ .ranking { display: flex; animation: glide-down 1s cubic-bezier(0.45, 0, 0.2, 1) calc(var(--page-in) + 0.6s) both; }
+#summary.show ~ #alltime {
+  animation:
+    glide-down 1s cubic-bezier(0.45, 0, 0.2, 1) calc(var(--page-in) + 0.6s) both,
+    fade-out 0.6s var(--swap-mvps, 26s) forwards;
+}
 
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes glide-down { from { opacity: 0; transform: translateY(-460px); } }
@@ -819,18 +864,18 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 #runners-up .avatar { width: 44px; height: 44px; font-size: 22px; }
 #runners-up .nick { font-size: 30px; }
 
-/* all-time table: the live score row again, with fixed number columns lined up under their headings */
-#alltime { justify-content: center; }
-#alltime-list { display: flex; flex-direction: column; gap: 12px; }
-#alltime .live-row { height: 78px; border-radius: 39px; padding: 0 20px 0 12px; animation-delay: calc(var(--swap-alltime, 17s) + 1.2s + var(--i) * 80ms); }
-#alltime .rank { width: 44px; height: 44px; font-size: 24px; }
-#alltime .avatar { width: 56px; height: 56px; font-size: 28px; }
-#alltime .nick { font-size: 30px; }
-#alltime .pts, #alltime .words, #alltime .wins { flex: none; text-align: right; }
-#alltime .pts { width: 180px; font-size: 34px; }
-#alltime .words, #alltime .wins { font: 700 28px/1 'Segoe UI', Arial, sans-serif; color: #9fe8d2; }
-#alltime .words { width: 110px; }
-#alltime .wins { width: 80px; color: #fff; }
+/* ranked tables (all time, top MVPs): the live score row again, with fixed number columns lined up under their headings */
+.ranking { justify-content: center; }
+#alltime-list, #mvps-list { display: flex; flex-direction: column; gap: 12px; }
+.ranking .live-row { height: 78px; border-radius: 39px; padding: 0 20px 0 12px; animation-delay: calc(var(--page-in) + 1.2s + var(--i) * 80ms); }
+.ranking .rank { width: 44px; height: 44px; font-size: 24px; }
+.ranking .avatar { width: 56px; height: 56px; font-size: 28px; }
+.ranking .nick { font-size: 30px; }
+.ranking .pts, .ranking .words, .ranking .wins { flex: none; text-align: right; }
+.ranking .pts { width: 180px; font-size: 34px; }
+.ranking .words, .ranking .wins { font: 700 28px/1 'Segoe UI', Arial, sans-serif; color: #9fe8d2; }
+.ranking .words { width: 110px; }
+.ranking .wins { width: 80px; color: #fff; }
 .alltime-head { display: flex; gap: 12px; padding: 0 22px 0 14px; font: 700 18px/1 'Segoe UI', Arial, sans-serif; letter-spacing: 0.2em; color: #e8c27a; }
 .alltime-head span { width: 180px; text-align: right; }
 .alltime-head span:first-child { flex: 1; text-align: left; }
@@ -849,17 +894,24 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 }
 
 #countdown.show { display: flex; }
-#countdown .label { font-size: 48px; letter-spacing: 8px; color: #9fe8d2; text-shadow: 0 0 16px rgba(127, 224, 196, 0.8); }
+
+/* the vote: each goal is a numbered row, on the same panel as the results */
+#countdown .panel { width: 980px; }
+#goal-list { display: flex; flex-direction: column; gap: 18px; }
+#goal-list .live-row { height: 128px; gap: 24px; padding: 0 44px 0 16px; border-radius: 64px; animation: none; }
+#goal-list .rank { width: 92px; height: 92px; font-size: 50px; background: linear-gradient(135deg, #f7e3a6, #c8964a); color: #2a1808; }
+#goal-list .leading { border-color: #f7e3a6; box-shadow: 0 0 26px rgba(245, 185, 95, 0.75); }
+.vote-text { flex: 1; min-width: 0; }
+.vote-name { font-size: 38px; }
+.vote-task { font: 700 26px/1.4 'Segoe UI', Arial, sans-serif; color: #9fe8d2; }
+.vote-count { font: 700 60px/1 'Bodoni MT', Didot, 'Playfair Display', Georgia, serif; color: #f5c453; }
+
 #countdown .num {
-  font-size: 520px;
+  margin-top: 34px;
+  text-align: center;
+  font-size: 200px;
   line-height: 1;
   color: #f5d7b8;
-  text-shadow: 0 0 50px #7fe0c4, 0 0 90px #d9824f;
-  animation: count-pop 1s both;
-}
-
-@keyframes count-pop {
-  0% { transform: scale(2); opacity: 0; }
-  30% { transform: scale(1); opacity: 1; }
-  100% { transform: scale(0.85); opacity: 0.8; }
+  text-shadow: 0 0 40px #7fe0c4, 0 0 70px #d9824f;
+  animation: badge-in 0.4s both;
 }

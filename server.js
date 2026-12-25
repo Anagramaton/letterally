@@ -6,15 +6,20 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { Server } from 'socket.io';
 import { TikTokLiveConnection, WebcastEvent, ControlEvent } from 'tiktok-live-connector';
+import wordlists from 'wordlist-english';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const ROUND_SECONDS = Number(process.env.ROUND_SECONDS) || 225;
+const VOTE_SECONDS = Number(process.env.VOTE_SECONDS) || 20; // chat picks the team goal before each round
+const BONUS_SECONDS = Number(process.env.BONUS_SECONDS) || 45; // extra time earned by reaching the goal...
+const BONUS_MULTIPLIER = 2; // ...in which every word is worth this much more
+const MVP_POINTS = 500; // for whoever did the most towards a goal that was reached
 const MISSED_SECONDS = 9; // results page: the missed words first...
 const PODIUM_SECONDS = 10; // ...then the winners podium (about 3s to animate in, 7s to look at)...
-const ALLTIME_SECONDS = 9; // ...and last the all-time leaderboard
-const RESULTS_SECONDS = MISSED_SECONDS + PODIUM_SECONDS + ALLTIME_SECONDS;
-const COUNTDOWN_SECONDS = 3;
+const ALLTIME_SECONDS = 9; // ...then the all-time leaderboard...
+const MVPS_SECONDS = 9; // ...and last the most-often MVPs
+const RESULTS_SECONDS = MISSED_SECONDS + PODIUM_SECONDS + ALLTIME_SECONDS + MVPS_SECONDS;
 const RETRY_SECONDS = Number(process.env.RETRY_SECONDS) || 30; // how often to look for the LIVE until it is up
 const MIN_WORDS = 30;
 const CLIMB_STEPS = 100; // tile tweaks tried per board: higher gives more words but a longer pause
@@ -66,6 +71,11 @@ async function loadWords() {
   }
   console.log(`Loaded ${count} words into trie`);
 }
+
+// words most people know (SCOWL frequency levels up to 35). The missed list and the Top 10 Hunt
+// stick to these; any word in the trie can still be claimed.
+const common = new Set(['english', 'english/american', 'english/british']
+  .flatMap((dialect) => [10, 20, 35].flatMap((level) => wordlists[`${dialect}/${level}`])));
 
 // ---------- Board ----------
 const DIRS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
@@ -186,6 +196,9 @@ function rate(board, tail) {
 }
 
 const bonusCount = (path) => path.filter((c) => c.bonus).length;
+// longer words pay more per letter: 10, then 12 from 7 letters, then 15 from 10; bonus tiles multiply
+const wordPoints = (word, path) =>
+  word.length * (word.length >= 10 ? 15 : word.length >= 7 ? 12 : 10) * (1 + bonusCount(path));
 
 function solve(tiles) {
   const map = new Map(tiles.map((t) => [key(t.q, t.r), t]));
@@ -260,14 +273,32 @@ function entry(board, { id, nickname, avatar }) {
   board[id] ||= { points: 0, words: 0 };
   return Object.assign(board[id], { nickname, avatar });
 }
-function top(board, n = 10) {
+// ranked by stat (points unless told otherwise; a tie goes to more points), leaving out anyone with none
+function top(board, n = 10, stat = 'points') {
   return Object.entries(board)
     .map(([id, s]) => ({ id, ...s }))
-    .sort((a, b) => b.points - a.points)
+    .filter((s) => s[stat] > 0)
+    .sort((a, b) => b[stat] - a[stat] || b.points - a.points)
     .slice(0, n);
 }
 // test players (see /say below) never touch the saved leaderboards
 const isTest = (id) => id.startsWith('test-');
+// points (and words) for a player, on this round's board and the saved ones
+function addPoints(user, points, words) {
+  const rs = roundScores.get(user.id) || { ...user, points: 0, words: 0 };
+  rs.points += points;
+  rs.words += words;
+  roundScores.set(user.id, rs);
+
+  if (isTest(user.id)) return;
+  const { scores, allTime } = boards();
+  for (const board of [scores, allTime]) {
+    const stats = entry(board, user);
+    stats.points += points;
+    stats.words += words;
+  }
+  saveLeaderboard();
+}
 
 // ---------- Game state ----------
 const app = express();
@@ -276,7 +307,7 @@ const io = new Server(server);
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/audio', express.static(path.join(__dirname, 'audio')));
 
-let state = 'idle'; // playing | results | countdown
+let state = 'idle'; // playing | results | countdown (chat is voting on the next goal)
 let tiles = [];
 let solutions = new Map();
 let claimed = new Map();
@@ -286,19 +317,130 @@ let tick = null;
 let lastRoundEnd = null;
 let resultsAt = 0; // lets an overlay that reloads mid-results join at the right point
 let countdownLeft = 0;
+let votes = new Map(); // player id -> index into GOALS
+let goal = null; // the team goal chat voted for
+let target = 0; // what this round's goal has to reach
+let topWords = new Set(); // the 10 best common words on this board
+let bonus = false; // the goal was reached and the double-points time is running
+let mvp = null;
 
+// ---------- Team goals ----------
+// Chat votes for one before each round. credit() is how far one claimed word moves it along (seen is
+// scratch space for one pass over the round's claims); whoever was credited the most is the MVP.
+const GOALS = [
+  { name: 'ALL HANDS', task: 'different players find a word', target: 8,
+    credit: ({ id }, seen) => (seen.has(id) ? 0 : (seen.add(id), 1)) },
+  { name: 'WORD METER', task: 'words found together', target: 50, credit: () => 1 },
+  { name: 'LIGHT UP THE BOARD', task: 'of the 37 tiles lit up', target: 32, gild: true,
+    credit: ({ path }, seen) => path.filter((c) => !seen.has(key(c.q, c.r)) && seen.add(key(c.q, c.r))).length },
+  { name: 'TOP 10 HUNT', task: 'of the 10 best words found', target: 3, credit: ({ word }) => (topWords.has(word) ? 1 : 0) },
+];
+
+// how far the round's claims have moved a goal, and each player's share of that
+function goalProgress({ credit }) {
+  const seen = new Set();
+  const shares = new Map();
+  let progress = 0;
+  for (const claim of claimed.values()) {
+    const n = credit(claim, seen);
+    progress += n;
+    shares.set(claim.id, (shares.get(claim.id) || 0) + n);
+  }
+  return { progress, shares };
+}
+
+// what the overlay shows about this round's goal (nothing while voting)
+const goalView = () => goal && {
+  name: goal.name,
+  task: goal.task,
+  gild: goal.gild,
+  target,
+  progress: goalProgress(goal).progress,
+  mvp: bonus ? mvp : null,
+};
+
+const voteView = () => ({
+  seconds: countdownLeft,
+  goals: GOALS.map(({ name, task, target }, i) =>
+    ({ name, task, target, votes: [...votes.values()].filter((v) => v === i).length })),
+});
+
+// a vote is a comment that is just a goal's number; a player's first vote counts
+function castVote(id, comment) {
+  const choice = Number(comment.replace(/\W/g, '')) - 1;
+  if (!GOALS[choice] || votes.has(id)) return;
+  votes.set(id, choice);
+  io.emit('votes', voteView());
+}
+
+// most votes wins; a tie, or no votes at all, is settled at random
+function votedGoal() {
+  const counts = voteView().goals.map((g) => g.votes);
+  const best = Math.max(...counts);
+  return randomItem(GOALS.filter((_, i) => counts[i] === best));
+}
+
+// the player credited with the most towards the goal; a tie goes to more points this round
+function payMvp() {
+  const { shares } = goalProgress(goal);
+  const best = [...roundScores.values()]
+    .sort((a, b) => shares.get(b.id) - shares.get(a.id) || b.points - a.points)[0];
+  if (!isTest(best.id)) {
+    const stats = entry(boards().allTime, best);
+    stats.mvps = (stats.mvps || 0) + 1;
+  }
+  addPoints(best, MVP_POINTS, 0); // saves the leaderboard too
+  mvp = { nickname: best.nickname, avatar: best.avatar, points: MVP_POINTS };
+  console.log(`Goal reached! MVP: ${best.nickname}`);
+}
+
+// ---------- Rounds ----------
 function boardPayload() {
   return {
     tiles,
     totalWords: solutions.size,
     foundWords: claimed.size,
     timeLeft,
-    roundSeconds: ROUND_SECONDS,
+    roundSeconds: bonus ? BONUS_SECONDS : ROUND_SECONDS,
     leaderboard: top(boards().scores),
+    goal: goalView(),
   };
 }
 
-function startRound() {
+// chat picks the next goal by typing its number; the round starts when the countdown ends
+function startVote() {
+  state = 'countdown';
+  goal = null;
+  bonus = false;
+  votes = new Map();
+  countdownLeft = VOTE_SECONDS;
+  io.emit('countdown', voteView());
+  const cd = setInterval(() => {
+    countdownLeft--;
+    if (countdownLeft > 0) {
+      io.emit('countdown', voteView());
+    } else {
+      clearInterval(cd);
+      startRound(votedGoal());
+    }
+  }, 1000);
+}
+
+function runClock(seconds) {
+  timeLeft = seconds;
+  clearInterval(tick);
+  tick = setInterval(() => {
+    timeLeft--;
+    io.emit('timer', { timeLeft });
+    if (timeLeft <= 0) {
+      clearInterval(tick);
+      if (bonus) endRound();
+      else finishMain();
+    }
+  }, 1000);
+}
+
+function startRound(chosen) {
   let attempts = 0;
   do {
     tiles = buildBoard();
@@ -307,27 +449,37 @@ function startRound() {
   } while (solutions.size < MIN_WORDS && attempts < 500);
   claimed = new Map();
   roundScores = new Map();
-  timeLeft = ROUND_SECONDS;
+  goal = chosen;
+  // lighting tiles can't ask for more of them than this board's words pass through
+  target = goal.gild
+    ? Math.min(goal.target, new Set([...solutions.values()].flat().map((c) => key(c.q, c.r))).size)
+    : goal.target;
+  topWords = new Set([...solutions.keys()]
+    .filter((w) => common.has(w))
+    .sort((a, b) => wordPoints(b, solutions.get(b)) - wordPoints(a, solutions.get(a)))
+    .slice(0, 10));
   state = 'playing';
-  console.log(`New round: ${solutions.size} words (${attempts} boards tried)`);
+  console.log(`New round: ${goal.name}, ${solutions.size} words (${attempts} boards tried)`);
+  runClock(ROUND_SECONDS);
   io.emit('board', boardPayload());
+}
 
-  clearInterval(tick);
-  tick = setInterval(() => {
-    timeLeft--;
-    io.emit('timer', { timeLeft });
-    if (timeLeft <= 0) {
-      clearInterval(tick);
-      endRound();
-    }
-  }, 1000);
+// the main clock has run out: a reached goal earns double-points time, otherwise the round is over
+function finishMain() {
+  // every goal's numbers, voted for or not, to help tune the targets
+  console.log(`Goal progress: ${GOALS.map((g) => `${g.name} ${goalProgress(g).progress}/${g.target}`).join(', ')}`);
+  if (goalProgress(goal).progress < target) return endRound();
+  bonus = true;
+  payMvp();
+  runClock(BONUS_SECONDS);
+  io.emit('bonus', { seconds: BONUS_SECONDS, goal: goalView(), leaderboard: top(boards().scores) });
 }
 
 function endRound() {
   state = 'results';
   const topScorers = [...roundScores.values()].sort((a, b) => b.points - a.points).slice(0, 5);
   const missed = [...solutions.keys()]
-    .filter((w) => !claimed.has(w))
+    .filter((w) => !claimed.has(w) && common.has(w))
     .sort((a, b) => b.length - a.length || a.localeCompare(b))
     .slice(0, 80)
     .map((word) => ({ word, path: solutions.get(word) }));
@@ -342,56 +494,32 @@ function endRound() {
     topScorers,
     missed,
     allTime: top(boards().allTime),
+    mvps: top(boards().allTime, 10, 'mvps'),
     duration: RESULTS_SECONDS,
     missedSeconds: MISSED_SECONDS,
     podiumSeconds: PODIUM_SECONDS,
+    alltimeSeconds: ALLTIME_SECONDS,
   };
   resultsAt = Date.now();
   io.emit('roundEnd', lastRoundEnd);
-  setTimeout(() => {
-    state = 'countdown';
-    let n = COUNTDOWN_SECONDS;
-    countdownLeft = n;
-    io.emit('countdown', { seconds: n });
-    const cd = setInterval(() => {
-      n--;
-      countdownLeft = n;
-      if (n > 0) {
-        io.emit('countdown', { seconds: n });
-      } else {
-        clearInterval(cd);
-        startRound();
-      }
-    }, 1000);
-  }, RESULTS_SECONDS * 1000);
+  setTimeout(startVote, RESULTS_SECONDS * 1000);
 }
 
 function handleComment({ userId, uniqueId, nickname, profilePictureUrl, comment }) {
-  if (state !== 'playing' || typeof comment !== 'string') return;
+  if (typeof comment !== 'string') return;
+  const id = String(userId || uniqueId || nickname);
+  if (state === 'countdown') return castVote(id, comment);
+  if (state !== 'playing') return;
   const word = comment.toLowerCase().replace(/[^a-z]/g, '');
   if (!solutions.has(word) || claimed.has(word)) return;
 
-  const id = String(userId || uniqueId || nickname);
-  const multiplier = 1 + bonusCount(solutions.get(word));
-  // longer words pay more per letter: 10, then 12 from 7 letters, then 15 from 10
-  const perLetter = word.length >= 10 ? 15 : word.length >= 7 ? 12 : 10;
-  const points = word.length * perLetter * multiplier;
+  const path = solutions.get(word);
+  const boost = bonus ? BONUS_MULTIPLIER : 1;
+  const multiplier = (1 + bonusCount(path)) * boost;
+  const points = wordPoints(word, path) * boost;
   const user = { id, uniqueId, nickname: nickname || uniqueId, avatar: profilePictureUrl || '' };
-  claimed.set(word, { word, points, nickname: user.nickname, avatar: user.avatar, path: solutions.get(word) });
-  const rs = roundScores.get(id) || { ...user, points: 0, words: 0 };
-  rs.points += points;
-  rs.words++;
-  roundScores.set(id, rs);
-
-  if (!isTest(id)) {
-    const { scores, allTime } = boards();
-    for (const board of [scores, allTime]) {
-      const stats = entry(board, user);
-      stats.points += points;
-      stats.words++;
-    }
-    saveLeaderboard();
-  }
+  claimed.set(word, { word, id, points, nickname: user.nickname, avatar: user.avatar, path });
+  addPoints(user, points, 1);
 
   io.emit('wordClaimed', {
     word,
@@ -399,10 +527,11 @@ function handleComment({ userId, uniqueId, nickname, profilePictureUrl, comment 
     multiplier,
     nickname: user.nickname,
     avatar: user.avatar,
-    path: solutions.get(word),
+    path,
     foundWords: claimed.size,
     totalWords: solutions.size,
     leaderboard: top(boards().scores),
+    goal: goalView(),
   });
 }
 
@@ -429,7 +558,7 @@ io.on('connection', (socket) => {
     ...boardPayload(),
     claimed: [...claimed.values()],
     roundEnd: state === 'results' ? { ...lastRoundEnd, elapsed: (Date.now() - resultsAt) / 1000 } : null,
-    countdown: state === 'countdown' ? countdownLeft : null,
+    countdown: state === 'countdown' ? voteView() : null,
   });
 });
 
@@ -494,5 +623,5 @@ await loadWords();
 server.listen(PORT, () => {
   console.log(`Server on http://localhost:${PORT}`);
   connectTikTok();
-  startRound();
+  startVote();
 });

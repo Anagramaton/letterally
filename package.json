@@ -15,6 +15,7 @@
     "dotenv": "^16.4.5",
     "express": "^4.21.2",
     "socket.io": "^4.8.1",
-    "tiktok-live-connector": "^2.5.0"
+    "tiktok-live-connector": "^2.5.0",
+    "wordlist-english": "^1.2.1"
   }
 }
