@@ -9,7 +9,7 @@ import { TikTokLiveConnection, WebcastEvent, ControlEvent } from 'tiktok-live-co
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
-const ROUND_SECONDS = Number(process.env.ROUND_SECONDS) || 240;
+const ROUND_SECONDS = Number(process.env.ROUND_SECONDS) || 225;
 const MISSED_SECONDS = 9; // results page: the missed words first...
 const PODIUM_SECONDS = 10; // ...then the winners podium (about 3s to animate in, 7s to look at)...
 const ALLTIME_SECONDS = 9; // ...and last the all-time leaderboard
