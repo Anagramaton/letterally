@@ -254,9 +254,12 @@ function showGoal(goal) {
   const mvp = goal?.mvp;
   const lost = goal?.failed;
   stage.classList.toggle('bonus', Boolean(mvp));
-  // Banned Letter: the tiles holding it are red while the goal is still alive
-  for (const g of tileEls.values()) {
+  stage.classList.toggle('dark', Boolean(goal?.dark)); // Lights Out: the letters are hidden
+  // Banned Letter: the tiles holding it are red while the goal is still alive.
+  // Board Sweep: the tiles a word has used are gold
+  for (const [spot, g] of tileEls) {
     g.classList.toggle('banned', Boolean(goal?.banned) && !lost && g.dataset.letters.includes(goal.banned));
+    g.classList.toggle('gilded', Boolean(goal?.used?.includes(spot)));
   }
   const bar = $('goal');
   bar.classList.toggle('show', Boolean(goal));
@@ -270,7 +273,8 @@ function showGoal(goal) {
   $('goal-name').textContent = mvp ? 'DOUBLE POINTS!' : lost ? 'GOAL LOST' : goal.name;
   $('goal-task').textContent = mvp ? `MVP ${mvp.nickname} +${mvp.points}`
     : lost || goal.note || (goal.met ? 'On track! Hold it until time is up' : `${goal.target} ${goal.task}`);
-  $('goal-count').textContent = mvp ? '2×' : lost ? '✖' : `${Math.min(goal.progress, goal.target)} / ${goal.target}`;
+  $('goal-count').textContent = mvp ? '2×' : lost ? '✖'
+    : goal.count || `${Math.min(goal.progress, goal.target)} / ${goal.target}`;
 }
 
 // the vote screen's numbered goals; whichever is ahead glows

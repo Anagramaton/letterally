@@ -234,12 +234,21 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
   fill: #111;
   text-anchor: middle;
   dominant-baseline: central;
+  transition: opacity 0.6s;
 }
+
+/* Lights Out: the letters are gone (the blue tiles keep their 2×) */
+#stage.dark .tile text:not(.bonus-tag) { opacity: 0; }
 
 /* the two bonus tiles are blue (must stay after .tile .hex and before .lit, .comet and .volt) */
 .bonus-1 .hex, .bonus-2 .hex { fill: url(#hexCobalt); stroke: #c6d8ff; stroke-width: 4; filter: drop-shadow(0 0 12px #3e6bff); }
 .tile.bonus-1 text, .tile.bonus-2 text { fill: #fff; }
 .tile text.bonus-tag { font: 900 17px 'Segoe UI', Arial, sans-serif; }
+
+/* Board Sweep: tiles a word has used turn gold. Blue tiles stay blue and take the gold edge.
+   (must stay before .lit, .comet and .volt, so claim animations still show) */
+.tile.gilded .hex { stroke: #f5c453; stroke-width: 7; }
+.tile.gilded:where(:not(.bonus-1, .bonus-2)) .hex { fill: url(#hexGold); stroke: #fff0c0; stroke-width: 4; }
 
 /* Banned Letter: the tiles to stay off. Blue tiles stay blue and take the red edge.
    (:where keeps these weaker than .lit, .comet and .volt, so claim animations still show) */
