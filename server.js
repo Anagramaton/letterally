@@ -10,7 +10,7 @@ import wordlists from 'wordlist-english';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
-const ROUND_SECONDS = Number(process.env.ROUND_SECONDS) || 225;
+const ROUND_SECONDS = Number(process.env.ROUND_SECONDS) || 10;
 const VOTE_SECONDS = Number(process.env.VOTE_SECONDS) || 20; // chat picks the team goal before each round
 const BONUS_SECONDS = Number(process.env.BONUS_SECONDS) || 45; // extra time earned by reaching the goal...
 const BONUS_MULTIPLIER = 2; // ...in which every word is worth this much more
