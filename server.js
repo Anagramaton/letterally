@@ -75,13 +75,29 @@ async function loadWords() {
       console.error(`Failed to load wordList_${n}.js:`, err.message);
     }
   }
+  // a planted compound has to be a word players can claim
+  COMPOUNDS = COMPOUNDS.filter((word) => [...word].reduce((node, ch) => node?.children.get(ch), root)?.isWord);
   console.log(`Loaded ${count} words into trie`);
 }
 
 // words most people know (SCOWL frequency levels up to 35). The missed list and the team goals' board
 // checks stick to these; any word in the trie can still be claimed.
-const common = new Set(['english', 'english/american', 'english/british']
-  .flatMap((dialect) => [10, 20, 35].flatMap((level) => wordlists[`${dialect}/${level}`])));
+const wordsAtLevels = (levels) => new Set(['english', 'english/american', 'english/british']
+  .flatMap((dialect) => levels.flatMap((level) => wordlists[`${dialect}/${level}`])));
+const common = wordsAtLevels([10, 20, 35]);
+
+// Compound words, found by splitting everyday words into two everyday words. A part that is really an
+// affix or fragment doesn't count. Parts come from levels 10 and 20: level 35 parts make many more false compounds.
+const NOT_PARTS = new Set(('able ably ally ant ate age ance ancy ion ions ive ism ist ity ful fully ing ings less ness ' +
+  'ment ments ship hood ward wards ways wise dom est ers ies led ted ten den der tin ton per par pro con dis mis ' +
+  'non pre sub for red bed all ration action rating').split(' '));
+const everyday = wordsAtLevels([10, 20]);
+const isPart = (part) => part.length >= 3 && everyday.has(part) && !NOT_PARTS.has(part);
+// no q: the board spells it with a "qu" tile, which a planted word can't use
+let COMPOUNDS = [...common].filter((word) => /^[a-pr-z]{7,13}$/.test(word) && [...word].some((_, i) => {
+  const second = word.slice(i);
+  return isPart(word.slice(0, i)) && isPart(second) && !/(ing|ings|ed|ers|ly)$/.test(second);
+}));
 
 // ---------- Board ----------
 const DIRS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
@@ -105,7 +121,8 @@ function pick(weights) {
   return entries[0][0];
 }
 
-// Each board gets one common suffix laid along a connected path of tiles and one two-letter tile.
+// Each board gets one common suffix and one compound word, each laid along a connected path of tiles,
+// and one two-letter tile.
 const SUFFIXES = ['ally', 'ness', 'less', 'berry', 'tive', 'woman', 'women', 'ively', 'ence', 'ancy', 'tion', 'ment', 'ing', 'lly', 'iest', 'graphy',  'ier', 'ture', 'man', 'some', 'able', 'ist', 'ish', 'ship', 'tic', 'tor'];
 const MULTI_TILES = ['er', 'ed', 're', 'un', 'on', 'an', 'ce', 'ch', 'ie', 'nt', 'co', 'in', 'll', 'ss', 'ea', 'al', 'ly'];
 const randomItem = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -113,25 +130,29 @@ const randomItem = (arr) => arr[Math.floor(Math.random() * arr.length)];
 // steps out from the centre tile
 const ringOf = ({ q, r }) => Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
 
-function plantSuffix(letters, coords, suffix) {
-  // starts on or beside the centre and stays off the outer ring, so stems can lead into it from most sides
-  const onBoard = new Set(coords.filter((c) => ringOf(c) < RADIUS).map((c) => key(c.q, c.r)));
-  const starts = coords.filter((c) => ringOf(c) <= 1);
+// Lays word along a random path over cells. It may cross an earlier planted word on a matching letter,
+// and of the paths tried, the one crossing on the most tiles wins.
+function plantWord(letters, cells, starts, word) {
+  const onBoard = new Set(cells.map((c) => key(c.q, c.r)));
+  const fits = (c, i) => (letters.get(key(c.q, c.r)) ?? word[i]) === word[i];
+  const shared = (path) => path.filter((c) => letters.has(key(c.q, c.r))).length;
+  let best;
   for (let tries = 0; tries < 40; tries++) {
-    const path = [randomItem(starts)];
-    while (path.length < suffix.length) {
-      const last = path[path.length - 1];
-      const options = DIRS
+    const path = [];
+    let options = starts.filter((c) => fits(c, 0));
+    while (options.length) {
+      const last = randomItem(options);
+      path.push(last);
+      if (path.length === word.length) break;
+      options = DIRS
         .map(([dq, dr]) => ({ q: last.q + dq, r: last.r + dr }))
-        .filter((c) => onBoard.has(key(c.q, c.r)) && !path.some((p) => p.q === c.q && p.r === c.r));
-      if (!options.length) break;
-      path.push(randomItem(options));
+        .filter((c) => onBoard.has(key(c.q, c.r)) && !path.some((p) => p.q === c.q && p.r === c.r)
+          && fits(c, path.length));
     }
-    if (path.length === suffix.length) {
-      path.forEach((c, i) => letters.set(key(c.q, c.r), suffix[i]));
-      return path;
-    }
+    if (path.length === word.length && (!best || shared(path) > shared(best))) best = path;
   }
+  best?.forEach((c, i) => letters.set(key(c.q, c.r), word[i]));
+  return best;
 }
 
 function buildBoard() {
@@ -142,7 +163,10 @@ function buildBoard() {
     }
   }
   const letters = new Map();
-  const tail = plantSuffix(letters, coords, randomItem(SUFFIXES));
+  // the suffix starts on or beside the centre and stays off the outer ring, so stems can lead into it from most sides
+  const tail = plantWord(letters, coords.filter((c) => ringOf(c) < RADIUS),
+    coords.filter((c) => ringOf(c) <= 1), randomItem(SUFFIXES));
+  plantWord(letters, coords, coords, randomItem(COMPOUNDS));
   const free = coords.filter((c) => !letters.has(key(c.q, c.r)));
   const spot = randomItem(free);
   letters.set(key(spot.q, spot.r), randomItem(MULTI_TILES));
