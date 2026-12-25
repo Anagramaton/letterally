@@ -62,17 +62,16 @@
         <circle id="spark" r="40"/>
         <text id="seconds">90</text>
       </g>
-      <text id="counter" x="540" y="16"><tspan id="found">0</tspan> / <tspan id="total">0</tspan></text>
     </svg>
   </div>
 
   <div id="goal">
-    <div id="goal-avatar"></div>
-    <div id="goal-text">
-      <div id="goal-name"></div>
+    <div class="goal-line" id="goal-top"><div id="goal-name"></div></div>
+    <div class="goal-line" id="goal-bottom">
+      <div id="goal-avatar"></div>
       <div id="goal-task"></div>
+      <div id="goal-count"></div>
     </div>
-    <div id="goal-count"></div>
   </div>
 
   <div id="scoreboards">
@@ -248,7 +247,14 @@ function addRoundPoints({ nickname, avatar, points }) {
 }
 
 // ---------- Team goal ----------
-// the bar under the board: progress towards the goal (or why it is lost), then the MVP once the
+// shrinks a line's lettering, from max px, until all of it fits
+function fitLine(el, max) {
+  let size = max;
+  do el.style.fontSize = `${size}px`;
+  while (el.scrollWidth > el.clientWidth && --size > 18);
+}
+
+// the goal above the board, and under it progress towards the goal (or why it is lost), then the MVP once the
 // double-points time starts
 function showGoal(goal) {
   const mvp = goal?.mvp;
@@ -270,9 +276,12 @@ function showGoal(goal) {
   bar.classList.toggle('met', goal.met);
   bar.classList.toggle('failed', Boolean(lost));
   bar.style.setProperty('--done', lost ? 0 : Math.min(1, goal.progress / goal.target));
-  $('goal-name').textContent = mvp ? 'DOUBLE POINTS!' : lost ? 'GOAL LOST' : goal.name;
+  // the goal itself in big letters; under it only what is happening right now
+  $('goal-name').textContent = mvp ? 'DOUBLE POINTS!' : lost ? 'GOAL LOST' : `${goal.target} ${goal.task}`;
   $('goal-task').textContent = mvp ? `MVP ${mvp.nickname} +${mvp.points}`
-    : lost || goal.note || (goal.met ? 'On track! Hold it until time is up' : `${goal.target} ${goal.task}`);
+    : lost || [goal.headline, goal.note || (goal.met && 'On track!')].filter(Boolean).join(' · ');
+  fitLine($('goal-name'), 44);
+  fitLine($('goal-task'), 30);
   $('goal-count').textContent = mvp ? '2×' : lost ? '✖'
     : goal.count || `${Math.min(goal.progress, goal.target)} / ${goal.target}`;
 }
@@ -408,11 +417,11 @@ function comet(a, b, duration) {
 // ---------- Found words: a scattered cloud over every empty part of the screen ----------
 // Free spots fill first, then everything shrinks a step at a time, and once MIN_SCALE is full too,
 // new words stack off centre on the oldest ones. Words are never removed.
-const BOARD_CY = 520 + CY;             // board center in stage coordinates
+const BOARD_CY = 610 + CY;             // board center in stage coordinates
 const RING_R = 420 * BOARD_SCALE + 14; // hugs the timer ring, which is drawn over the words
 const WORDS_BOX = { x0: 8, x1: 1072, y0: 8, y1: 1912 };
 // [left, top, right, bottom] on the stage
-const TAKEN = [[390, 420, 690, 505], [180, 1355, 900, 1470], [392, 1642, 1080, 1920]]; // found/total counter, goal bar, score lists
+const TAKEN = [[20, 428, 1060, 502], [20, 1478, 1060, 1552], [392, 1642, 1080, 1920]]; // the two goal lines, score lists
 const LATE = [[60, 264, 1020, 424], [0, 1642, 392, 1920]];     // under the banner and TikTok chat: used last
 const WORD_PX = 32;       // size of a 4 letter word before any shrinking
 const LEN_GROWTH = 0.045; // each extra letter is this much bigger
@@ -442,7 +451,7 @@ function markCells(cells, { c0, c1, r0, r1 }) {
   for (let r = r0; r < r1; r++) cells.fill(1, r * COLS + c0, r * COLS + c1);
 }
 
-// the screen as a grid of cells: 1 = the board, counter, lists or a word is there
+// the screen as a grid of cells: 1 = the board, goal lines, lists or a word is there
 const blockedCells = new Uint8Array(COLS * ROWS).fill(1);
 for (let r = 0; r < ROWS; r++) {
   const top = WORDS_BOX.y0 + r * CELL;
@@ -591,11 +600,6 @@ function addWord(w, still) {
   placeWord(el);
 
   addRoundPoints(w);
-}
-
-function setCounter(found, total) {
-  $('found').textContent = found;
-  $('total').textContent = total;
 }
 
 // ---------- Timer ----------
@@ -888,7 +892,6 @@ function resetRound(data) {
   liveList.clear();
   showDaily(data.leaderboard);
   showGoal(data.goal);
-  setCounter(data.foundWords || 0, data.totalWords || 0);
   setTimer(data.timeLeft, true);
 }
 
@@ -915,7 +918,6 @@ socket.on('wordClaimed', (d) => {
   showRound();
   showDaily(d.leaderboard);
   showGoal(d.goal);
-  setCounter(d.foundWords, d.totalWords);
   enqueueClaim(d);
 });
 

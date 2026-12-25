@@ -571,7 +571,7 @@ const goalView = () => {
   const { name, task, target, bans } = goal;
   if (bonus) return { name, task, target, progress: target, met: true, mvp };
   const { shares, name: headline, ...status } = goalStatus(goal);
-  return { task, target, banned: bans ? banned : undefined, ...status, name: headline || name };
+  return { task, target, banned: bans ? banned : undefined, ...status, headline };
 };
 
 const voteView = () => ({

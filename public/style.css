@@ -56,7 +56,7 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 /* ---------- Found words (a scattered cloud, positioned by placeWord) ---------- */
 #words-grid {
   position: absolute;
-  inset: 0; /* no z-index: resting words sit under the board, its timer and counter */
+  inset: 0; /* no z-index: resting words sit under the board, and its timer */
   pointer-events: none;
 }
 
@@ -205,7 +205,7 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 /* ---------- Board ---------- */
 #board-wrap {
   position: absolute;
-  top: 520px;
+  top: 610px;
   left: 0;
   width: 1080px;
   height: 760px;
@@ -505,7 +505,7 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 }
 @keyframes tile-slam { 40% { transform: scale(1.4) rotate(12deg); } }
 
-/* ---------- Timer ring + counter (built into the board) ---------- */
+/* ---------- Timer ring (built into the board) ---------- */
 #bar-track, #bar-fill { fill: none; stroke-width: 10; stroke-linejoin: round; stroke-linecap: round; }
 #bar-track { stroke: rgba(127, 224, 196, 0.14); }
 
@@ -531,7 +531,7 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 
 #fuse.count #spark { transform: scale(1); fill: #f2b38a; }
 
-#seconds, #tick, #counter {
+#seconds, #tick {
   text-anchor: middle;
   dominant-baseline: central;
   font-variant-numeric: tabular-nums;
@@ -540,7 +540,7 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 #seconds { font-size: 60px; fill: #2a1408; opacity: 0; transition: opacity 0.3s; }
 #fuse.count #seconds { opacity: 1; }
 
-#tick, #counter {
+#tick {
   paint-order: stroke;
   stroke: #0b171b;
   stroke-width: 22px;
@@ -558,8 +558,6 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 }
 
 #tick { transform-box: fill-box; transform-origin: center; }
-
-#counter { font-size: 42px; fill: #f2b38a; }
 
 /* metals, shared by the bottom top 3 lists and the winners podium */
 .live-row.gold, .place.gold { --metal: linear-gradient(135deg, #f7e3a6, #c8964a 30%, #fff0c0 50%, #b07a34 75%, #e8c27a); --edge: #f7e3a6; --ink: #2a1808; }
@@ -636,34 +634,35 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 #scoreboards .pts { grid-column: 3; font-size: 24px; }
 #scoreboards .words { grid-column: 4; font: 700 16px/1 'Segoe UI', Arial, sans-serif; letter-spacing: 0.08em; color: #9fe8d2; white-space: nowrap; }
 
-/* ---------- Team goal bar (between the board and the score lists) ---------- */
-#goal {
+/* ---------- Team goal: one line above the board and a matching one under it ---------- */
+#goal { display: none; }
+#goal.show { display: contents; }
+.goal-line {
   position: absolute;
-  left: 190px;
-  right: 190px;
-  top: 1362px;
-  height: 100px;
-  display: none;
+  left: 20px;
+  right: 20px;
+  height: 74px;
+  display: flex;
   align-items: center;
+  justify-content: center;
   gap: 18px;
   padding: 0 30px;
-  border-radius: 50px;
+  border-radius: 37px;
   border: 3px solid rgba(232, 194, 122, 0.55);
-  /* --done (0 to 1) is how far the goal is along: that much of the bar is filled gold */
-  background: linear-gradient(90deg, rgba(200, 150, 74, 0.55) calc(var(--done, 0) * 100%), rgba(10, 29, 32, 0.9) 0);
+  background: rgba(10, 29, 32, 0.9);
   z-index: 10;
 }
-
-#goal.show { display: flex; }
-#goal.met { border-color: #f7e3a6; box-shadow: 0 0 30px rgba(245, 196, 83, 0.8); }
-#goal.failed { border-color: #ff5a4d; background: rgba(84, 18, 14, 0.94); box-shadow: 0 0 30px rgba(255, 59, 59, 0.55); }
-#goal .avatar { width: 70px; height: 70px; font-size: 32px; }
-#goal-avatar:empty { display: none; }
-#goal-text { flex: 1; min-width: 0; }
-#goal-name, #goal-task { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#goal-name { font-size: 30px; }
-#goal-task { font: 700 22px/1.4 'Segoe UI', Arial, sans-serif; color: #eafff7; }
-#goal-count { font-size: 40px; color: #f5c453; white-space: nowrap; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.75); }
+#goal-top { top: 428px; }
+/* --done (0 to 1) is how far the goal is along: that much of the lower line is filled gold */
+#goal-bottom { top: 1478px; background: linear-gradient(90deg, rgba(200, 150, 74, 0.55) calc(var(--done, 0) * 100%), rgba(10, 29, 32, 0.9) 0); }
+#goal.met .goal-line { border-color: #f7e3a6; box-shadow: 0 0 30px rgba(245, 196, 83, 0.8); }
+#goal.failed .goal-line { border-color: #ff5a4d; background: rgba(84, 18, 14, 0.94); box-shadow: 0 0 30px rgba(255, 59, 59, 0.55); }
+#goal .avatar { width: 62px; height: 62px; font-size: 28px; }
+#goal-avatar:empty, #goal-task:empty { display: none; }
+#goal-name, #goal-task { min-width: 0; overflow: hidden; white-space: nowrap; }
+#goal-name { flex: 1; text-align: center; }
+#goal-task { font-family: 'Segoe UI', Arial, sans-serif; font-weight: 700; color: #eafff7; }
+#goal-count { flex: none; font-size: 44px; color: #f5c453; white-space: nowrap; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.75); }
 
 /* ---------- Results + countdown ---------- */
 /* Results are four pages: the missed words (#summary), which fades out after --swap seconds, then the
@@ -861,7 +860,7 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 #stage.epic::after {
-  top: 900px; /* board centre */
+  top: 990px; /* board centre */
   width: 2400px;
   height: 2400px;
   margin: -1200px 0 0 -1200px;
