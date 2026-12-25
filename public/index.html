@@ -276,14 +276,13 @@ function showGoal(goal) {
   bar.classList.toggle('met', goal.met);
   bar.classList.toggle('failed', Boolean(lost));
   bar.style.setProperty('--done', lost ? 0 : Math.min(1, goal.progress / goal.target));
-  // the goal itself in big letters; under it only what is happening right now
-  $('goal-name').textContent = mvp ? 'DOUBLE POINTS!' : lost ? 'GOAL LOST' : `${goal.target} ${goal.task}`;
-  $('goal-task').textContent = mvp ? `MVP ${mvp.nickname} +${mvp.points}`
-    : lost || [goal.headline, goal.note || (goal.met && 'On track!')].filter(Boolean).join(' · ');
+  // the goal in a few big words; under it the progress and only what is happening right now
+  $('goal-name').textContent = mvp ? 'DOUBLE POINTS!' : lost ? 'GOAL LOST' : goal.task;
+  $('goal-task').textContent = mvp ? `MVP ${mvp.brief} +${mvp.points}`
+    : lost || [goal.headline, goal.note].filter(Boolean).join(' · ');
+  $('goal-count').textContent = mvp || lost ? '' : `${Math.min(goal.progress, goal.target)}/${goal.target}`;
   fitLine($('goal-name'), 44);
-  fitLine($('goal-task'), 30);
-  $('goal-count').textContent = mvp ? '2×' : lost ? '✖'
-    : goal.count || `${Math.min(goal.progress, goal.target)} / ${goal.target}`;
+  fitLine($('goal-task'), 30); // after the count, which takes its share of the line
 }
 
 // the vote screen's numbered goals; whichever is ahead glows
@@ -421,7 +420,7 @@ const BOARD_CY = 520 + CY;             // board center in stage coordinates
 const RING_R = 420 * BOARD_SCALE + 14; // hugs the timer ring, which is drawn over the words
 const WORDS_BOX = { x0: 8, x1: 1072, y0: 8, y1: 1912 };
 // [left, top, right, bottom] on the stage
-const TAKEN = [[20, 428, 1060, 498], [20, 1302, 1060, 1372], [392, 1642, 1080, 1920]]; // the two goal lines, score lists
+const TAKEN = [[288, 428, 792, 498], [288, 1302, 792, 1372], [392, 1642, 1080, 1920]]; // the two goal lines, score lists
 const LATE = [[60, 264, 1020, 424], [0, 1642, 392, 1920]];     // under the banner and TikTok chat: used last
 const WORD_PX = 32;       // size of a 4 letter word before any shrinking
 const LEN_GROWTH = 0.045; // each extra letter is this much bigger

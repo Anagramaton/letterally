@@ -637,18 +637,19 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 /* ---------- Team goal: written into the board's frame, the goal in its top edge and progress in its bottom edge ---------- */
 #goal { display: none; }
 #goal.show { display: contents; }
-/* each line is only as wide as its words, on a dark backing that breaks the frame around them */
+/* each line is only as wide as its words, on a dark backing that breaks the frame around them,
+   and never wider than the frame's flat top and bottom edges (504px) */
 .goal-line {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
   width: max-content;
-  max-width: 1040px;
+  max-width: 500px;
   height: 64px;
   display: flex;
   align-items: center;
-  gap: 18px;
-  padding: 0 22px;
+  gap: 14px;
+  padding: 0 18px;
   border-radius: 32px;
   border: 3px solid transparent;
   background: #0b171b;
@@ -659,10 +660,10 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 #goal.met .goal-line { border-color: #f7e3a6; box-shadow: 0 0 30px rgba(245, 196, 83, 0.8); }
 #goal.failed .goal-line { border-color: #ff5a4d; background: #54120e; box-shadow: 0 0 30px rgba(255, 59, 59, 0.55); }
 #goal .avatar { width: 62px; height: 62px; font-size: 28px; }
-#goal-avatar:empty, #goal-task:empty { display: none; }
+#goal-avatar:empty, #goal-task:empty, #goal-count:empty { display: none; }
 #goal-name, #goal-task { min-width: 0; overflow: hidden; white-space: nowrap; }
 #goal-task { font-family: 'Segoe UI', Arial, sans-serif; font-weight: 700; color: #eafff7; }
-#goal-count { flex: none; font-size: 44px; color: #f5c453; white-space: nowrap; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.75); }
+#goal-count { flex: none; font-size: 34px; color: #f5c453; white-space: nowrap; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.75); }
 
 /* ---------- Results + countdown ---------- */
 /* Results are four pages: the missed words (#summary), which fades out after --swap seconds, then the

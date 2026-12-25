@@ -414,9 +414,12 @@ let mvp = null;
 // first); whoever adds the most is the MVP. judge() reads the finished pass: why the goal is lost, what
 // the bar should say right now, or the progress when it isn't just the credit added up. It returns
 // waived when not everyone can be asked to add something, and anything else it returns goes to the overlay.
+// task explains a goal on the vote screen. brief names it in the board's frame, which has little room, so
+// brief, owes and judge's words leave out the target and anything another of them already says.
 const GOALS = [
   // PACE: once you're in, you can't stop
   { name: 'HEARTBEAT', task: `words, nobody goes ${HEARTBEAT_SECONDS}s without one`, target: 100,
+    brief: `Words, nobody quiet ${HEARTBEAT_SECONDS}s`,
     credit: ({ id, nickname, at }, seen) => {
       seen.players ||= new Map(); // player id -> their latest word
       const last = seen.players.get(id);
@@ -429,10 +432,11 @@ const GOALS = [
       const [quietest] = [dead, ...players.values()].filter(Boolean).sort((a, b) => a.at - b.at);
       const left = quietest && HEARTBEAT_SECONDS - (now - quietest.at);
       if (dead || left < 0) return { failed: `${quietest.nickname} went quiet` };
-      return { note: left <= 15 && `${quietest.nickname}: ${left}s to find a word!` };
+      return { note: left <= 15 && `${quietest.nickname}: ${left}s left!` };
     } },
   // ORDER: every word has to hand over to the next, and nobody goes twice in a row
   { name: 'WORD CHAIN', task: 'words, last letter starts next, take turns', target: 15, owes: 'a link',
+    brief: 'Word chain, take turns',
     credit: ({ id, word, nickname, at }, seen) => {
       const link = !seen.letter || (word[0] === seen.letter && id !== seen.id);
       // beaten to it: someone else used that letter moments ago, so this word is ignored
@@ -445,12 +449,13 @@ const GOALS = [
     },
     // once the chain has been long enough it is banked, and can't be broken any more
     judge: ({ best = 0, length = 0, letter, snapped }, { target }) => ({
-      name: letter && `NEXT LETTER: ${letter.toUpperCase()}`,
+      ...(letter && { task: `Start with ${letter.toUpperCase()}, take turns` }), // replaces brief in the frame
       progress: best >= target ? target : length,
       note: best < target && snapped,
     }) },
   // RESTRAINT: a word using the red letter still scores for its finder, but costs the team a life
-  { name: 'BANNED LETTER', task: `words with no red letter, ${MAX_SLIPS} slips lose`, target: 75, owes: 'a clean word',
+  { name: 'BANNED LETTER', task: `words with no red letter, ${MAX_SLIPS} slips lose`, target: 75, owes: 'a word',
+    get brief() { return `Words without ${banned.toUpperCase()}`; },
     bans: true,
     credit: ({ word, nickname }, seen) => {
       if (!word.includes(banned)) return 1;
@@ -459,16 +464,17 @@ const GOALS = [
       return 0;
     },
     judge: ({ slips = 0, slipper }) => {
-      const letter = banned.toUpperCase();
-      if (slips >= MAX_SLIPS) return { failed: `${slipper} used ${letter}. Out of lives!` };
-      return { name: `NO ${letter}! ${'♥'.repeat(MAX_SLIPS - slips)}`, note: slips && `${slipper} used ${letter}!` };
+      if (slips >= MAX_SLIPS) return { failed: `${slipper} took the last life` };
+      return { name: '♥'.repeat(MAX_SLIPS - slips), note: slips && `${slipper} slipped!` };
     } },
   // SKILL: everyone has to pull out a long one
-  { name: 'GO BIG', task: `words of ${BIG_WORD}+ letters, 2 from everyone`, target: 25, min: 2, owes: `2 words of ${BIG_WORD}+ letters`,
+  { name: 'GO BIG', task: `words of ${BIG_WORD}+ letters, 2 from everyone`, target: 25, min: 2, owes: 'more',
+    brief: `${BIG_WORD}+ letter words, 2 each`,
     fits: (words) => words.filter((w) => w.length >= BIG_WORD && common.has(w)).length >= BIG_WORDS_ON_BOARD,
     credit: ({ word }) => (word.length >= BIG_WORD ? 1 : 0) },
   // HUNT: the board's best words, which can't all go to one or two players
   { name: 'TOP 5 HUNT', task: `best words on the board, ${TOP_FINDERS}+ finders`, target: TOP_WORDS,
+    brief: `Best words, ${TOP_FINDERS}+ finders`,
     credit: ({ word, id, nickname }, seen) => {
       if (!topWords.includes(word)) return 0;
       (seen.finds ||= []).push({ word, id, nickname });
@@ -485,31 +491,34 @@ const GOALS = [
       // no letters are given away: only how long each word still to find is
       const left = topWords.filter((w) => !finds.some((f) => f.word === w)).map((w) => w.length);
       return {
-        name: `TOP ${TOP_WORDS}: ${Math.min(finders, TOP_FINDERS)}/${TOP_FINDERS} PLAYERS`,
-        note: left.length > 0 && `Still to find: ${left.join(' · ')} letters`,
+        // said only once every word still unfound has to go to someone who has none yet
+        name: finders < TOP_FINDERS && TOP_FINDERS - finders === left.length && 'New players only!',
+        note: left.length > 0 && `${left.join(', ')} letters`,
         waived: true, // there aren't enough top words for everyone to have one
       };
     } },
   // COVERAGE: between them the words have to pass through most of the board
   { name: 'BOARD SWEEP', task: `tiles used (${TILE_SHARE * 100}% of the board)`, target: Math.ceil(TILE_SHARE * TILE_COUNT),
     owes: 'a new tile',
+    brief: 'Tiles used',
     credit: ({ path }, seen) => {
       seen.used ||= new Set();
       return path.filter((c) => !seen.used.has(key(c.q, c.r)) && seen.used.add(key(c.q, c.r))).length;
     },
     judge: ({ used = new Set() }) => ({
       used: [...used], // the overlay turns these tiles gold
-      count: `${Math.floor((100 * used.size) / TILE_COUNT)}% / ${TILE_SHARE * 100}%`,
       waived: used.size === TILE_COUNT, // no tile left for anyone to add
     }) },
   // MEMORY: the letters vanish, and only words found after that count
-  { name: 'LIGHTS OUT', task: 'words in the dark, 3+ from everyone', target: 40, min: 3, owes: '3 words in the dark',
+  { name: 'LIGHTS OUT', task: 'words in the dark, 3+ from everyone', target: 40, min: 3, owes: 'more',
+    brief: 'Words in the dark, 3 each',
     credit: ({ at }) => (at >= LIGHTS_OUT_AT ? 1 : 0),
     judge: (_, { now }) => (now < LIGHTS_OUT_AT
-      ? { note: `Memorise the board! Dark in ${LIGHTS_OUT_AT - now}s` }
+      ? { note: `Memorise! Dark in ${LIGHTS_OUT_AT - now}s` }
       : { dark: true }) },
   // PRECISION: the letters of every word add up, and have to land exactly on the target
   { name: 'BULLSEYE', task: 'letters exactly, go over and lose', target: BULLSEYE_LETTERS,
+    brief: 'Letters, land exactly',
     credit: ({ word, nickname, at }, seen) => {
       if (seen.over || seen.total === BULLSEYE_LETTERS) return 0; // lost, or already landed
       const total = (seen.total || 0) + word.length;
@@ -522,13 +531,13 @@ const GOALS = [
       return word.length;
     },
     judge: ({ total = 0, over }, { target }) => (over ? { failed: over } : {
-      name: total === target ? 'BULLSEYE!' : `EXACTLY ${target - total} TO GO`,
+      name: total === target && 'BULLSEYE!',
       waived: total === target, // no word can be added once it has landed
     }) },
 ];
 
 // TikTok names run long, and the goal bar only has room for the start of one
-const short = (name) => ([...name].length > 14 ? `${[...name].slice(0, 13).join('')}…` : name);
+const short = (name) => ([...name].length > 11 ? `${[...name].slice(0, 10).join('')}…` : name);
 
 // where the round's claims leave a goal: progress, each player's share, and whether it is met or lost
 function goalStatus({ credit, judge, owes, target, min = 1 }) {
@@ -543,7 +552,7 @@ function goalStatus({ credit, judge, owes, target, min = 1 }) {
   const { name, progress = total, failed, note, waived, ...extra } =
     judge?.(seen, { target, now: ROUND_SECONDS - timeLeft }) || {};
   // everyone who has found a word has to have added something (min of it, where a goal asks for more)
-  const owing = waived ? [] : [...roundScores.values()].filter((p) => !(shares.get(p.id) >= min)).map((p) => short(p.nickname));
+  const owing = waived || !owes ? [] : [...roundScores.values()].filter((p) => !(shares.get(p.id) >= min)).map((p) => short(p.nickname));
   const waiting = !owing.length ? ''
     : owing.length === 1 ? `${owing[0]} owes ${owes}`
     : `${owing[0]} +${owing.length - 1} owe ${owes}`;
@@ -568,7 +577,7 @@ function pickBanned(words) {
 // what the overlay shows about this round's goal (nothing while voting)
 const goalView = () => {
   if (!goal) return null;
-  const { name, task, target, bans } = goal;
+  const { name, brief: task, target, bans } = goal;
   if (bonus) return { name, task, target, progress: target, met: true, mvp };
   const { shares, name: headline, ...status } = goalStatus(goal);
   return { task, target, banned: bans ? banned : undefined, ...status, headline };
@@ -605,7 +614,7 @@ function payMvp() {
     stats.mvps = (stats.mvps || 0) + 1;
   }
   addPoints(best, MVP_POINTS, 0); // saves the leaderboard too
-  mvp = { nickname: best.nickname, avatar: best.avatar, points: MVP_POINTS };
+  mvp = { nickname: best.nickname, brief: short(best.nickname), avatar: best.avatar, points: MVP_POINTS };
   console.log(`Goal reached! MVP: ${best.nickname}`);
 }
 
