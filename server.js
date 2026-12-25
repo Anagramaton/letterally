@@ -31,6 +31,7 @@ const MIN_WORDS = 30;
 const CLIMB_STEPS = 100; // tile tweaks tried per board: higher gives more words but a longer pause
 const SUFFIX_WEIGHT = 25; // extra words that each long word ending on the suffix is worth while tweaking
 const SUFFIX_WORD_LEN = 6; // shortest word that earns SUFFIX_WEIGHT
+const PLANTED_SUFFIX_LEN = 8; // shortest suffix word laid on the board
 const MAX_REPEAT = 5;
 const MIN_LEN = 4;
 const MAX_LEN = 13;
@@ -75,8 +76,14 @@ async function loadWords() {
       console.error(`Failed to load wordList_${n}.js:`, err.message);
     }
   }
-  // a planted compound has to be a word players can claim
-  COMPOUNDS = COMPOUNDS.filter((word) => [...word].reduce((node, ch) => node?.children.get(ch), root)?.isWord);
+  // a planted word has to be one players can claim
+  const claimable = (word) => [...word].reduce((node, ch) => node?.children.get(ch), root)?.isWord;
+  COMPOUNDS = COMPOUNDS.filter(claimable);
+  SUFFIX_WORDS = SUFFIXES.map((suffix) => ({
+    suffix,
+    words: [...common].filter((w) => /^[a-pr-z]+$/.test(w) && w.length >= PLANTED_SUFFIX_LEN && w.length <= MAX_LEN
+      && w.endsWith(suffix) && claimable(w)),
+  })).filter((s) => s.words.length);
   console.log(`Loaded ${count} words into trie`);
 }
 
@@ -121,38 +128,75 @@ function pick(weights) {
   return entries[0][0];
 }
 
-// Each board gets one common suffix and one compound word, each laid along a connected path of tiles,
-// and one two-letter tile.
+// Each board gets a long word ending in a common suffix and a compound word, each laid along a connected
+// path of tiles (the two may share tiles), and one two-letter tile, which sits inside those words if it can.
 const SUFFIXES = ['ally', 'ness', 'less', 'berry', 'tive', 'woman', 'women', 'ively', 'ence', 'ancy', 'tion', 'ment', 'ing', 'lly', 'iest', 'graphy',  'ier', 'ture', 'man', 'some', 'able', 'ist', 'ish', 'ship', 'tic', 'tor'];
 const MULTI_TILES = ['er', 'ed', 're', 'un', 'on', 'an', 'ce', 'ch', 'ie', 'nt', 'co', 'in', 'll', 'ss', 'ea', 'al', 'ly'];
 const randomItem = (arr) => arr[Math.floor(Math.random() * arr.length)];
+let SUFFIX_WORDS = []; // { suffix, words }, filled once the word lists are loaded
 
-// steps out from the centre tile
-const ringOf = ({ q, r }) => Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
+// a word as the tiles that spell it, using the two-letter tile for one occurrence of pair
+function tileParts(word, pair) {
+  const i = pair ? word.indexOf(pair) : -1;
+  return i < 0 ? [...word] : [...word.slice(0, i), pair, ...word.slice(i + 2)];
+}
 
-// Lays word along a random path over cells. It may cross an earlier planted word on a matching letter,
-// and of the paths tried, the one crossing on the most tiles wins.
-function plantWord(letters, cells, starts, word) {
+// Lays parts (one per tile) along a random path over cells. It may cross an earlier planted word on a matching
+// tile, and of the paths tried, the one crossing on the most tiles wins.
+function plantWord(letters, cells, parts) {
   const onBoard = new Set(cells.map((c) => key(c.q, c.r)));
-  const fits = (c, i) => (letters.get(key(c.q, c.r)) ?? word[i]) === word[i];
+  const placed = new Set(letters.values());
+  // there is only one two-letter tile, so once it is down a path has to go through it to use it
+  const fits = (c, i) => {
+    const have = letters.get(key(c.q, c.r));
+    return have ? have === parts[i] : parts[i].length === 1 || !placed.has(parts[i]);
+  };
   const shared = (path) => path.filter((c) => letters.has(key(c.q, c.r))).length;
   let best;
-  for (let tries = 0; tries < 40; tries++) {
+  for (let tries = 0; tries < 200; tries++) {
     const path = [];
-    let options = starts.filter((c) => fits(c, 0));
+    let options = cells.filter((c) => fits(c, 0));
     while (options.length) {
       const last = randomItem(options);
       path.push(last);
-      if (path.length === word.length) break;
+      if (path.length === parts.length) break;
       options = DIRS
         .map(([dq, dr]) => ({ q: last.q + dq, r: last.r + dr }))
         .filter((c) => onBoard.has(key(c.q, c.r)) && !path.some((p) => p.q === c.q && p.r === c.r)
           && fits(c, path.length));
     }
-    if (path.length === word.length && (!best || shared(path) > shared(best))) best = path;
+    if (path.length === parts.length && (!best || shared(path) > shared(best))) best = path;
   }
-  best?.forEach((c, i) => letters.set(key(c.q, c.r), word[i]));
+  best?.forEach((c, i) => letters.set(key(c.q, c.r), parts[i]));
   return best;
+}
+
+// lays the suffix word, the compound and the two-letter tile; null if the words could not both be fitted
+function plantBoard(coords) {
+  const { suffix, words } = randomItem(SUFFIX_WORDS);
+  const long = randomItem(words);
+  const compound = randomItem(COMPOUNDS);
+  if (long === compound) return null;
+  // a two-letter tile both words can use, else one either can
+  const both = MULTI_TILES.filter((m) => long.includes(m) && compound.includes(m));
+  const either = MULTI_TILES.filter((m) => long.includes(m) || compound.includes(m));
+  const pair = randomItem(both.length ? both : either);
+
+  const letters = new Map();
+  const parts = tileParts(long, pair);
+  const path = plantWord(letters, coords, parts);
+  // failing a path through the two-letter tile, the compound spells that pair with single letters
+  if (!path || !(plantWord(letters, coords, tileParts(compound, pair)) || plantWord(letters, coords, [...compound]))) {
+    return null;
+  }
+  if (![...letters.values()].some((l) => l.length > 1)) {
+    const spot = randomItem(coords.filter((c) => !letters.has(key(c.q, c.r))));
+    letters.set(key(spot.q, spot.r), randomItem(MULTI_TILES));
+  }
+  // the tiles that spell the suffix
+  let count = 0;
+  for (let length = 0; length < suffix.length; length += parts.at(-count).length) count++;
+  return { letters, tail: path.slice(-count) };
 }
 
 function buildBoard() {
@@ -162,14 +206,10 @@ function buildBoard() {
       if (Math.abs(q + r) <= RADIUS) coords.push({ q, r });
     }
   }
-  const letters = new Map();
-  // the suffix starts on or beside the centre and stays off the outer ring, so stems can lead into it from most sides
-  const tail = plantWord(letters, coords.filter((c) => ringOf(c) < RADIUS),
-    coords.filter((c) => ringOf(c) <= 1), randomItem(SUFFIXES));
-  plantWord(letters, coords, coords, randomItem(COMPOUNDS));
-  const free = coords.filter((c) => !letters.has(key(c.q, c.r)));
-  const spot = randomItem(free);
-  letters.set(key(spot.q, spot.r), randomItem(MULTI_TILES));
+  let planted;
+  do planted = plantBoard(coords);
+  while (!planted);
+  const { letters, tail } = planted;
 
   // planted tiles count toward the 12 vowel target
   const vowelTarget = 12 + Math.floor(Math.random() * 3);
