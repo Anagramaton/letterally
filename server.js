@@ -14,7 +14,7 @@ const ROUND_SECONDS = Number(process.env.ROUND_SECONDS) || 210;
 const VOTE_SECONDS = Number(process.env.VOTE_SECONDS) || 15; // chat picks the team goal before each round
 const BONUS_SECONDS = Number(process.env.BONUS_SECONDS) || 45; // extra time earned by reaching the goal...
 const BONUS_MULTIPLIER = 2; // ...in which every word is worth this much more
-const MVP_POINTS = 500; // for whoever did the most towards a goal that was reached
+const MVP_POINTS = 1000; // for whoever did the most towards a goal that was reached
 const HEARTBEAT_SECONDS = Number(process.env.HEARTBEAT_SECONDS) || 30; // Heartbeat: longest a player may go without a word
 const LAG_GRACE_SECONDS = 5; // Word Chain and Bullseye: a spoiling word this soon after another is let off (chat lag)
 const MAX_SLIPS = 3; // Banned Letter: this many words using it and the goal is lost...
@@ -117,10 +117,10 @@ let COMPOUNDS = [...common].filter((word) => /^[a-pr-z]{7,13}$/.test(word) && [.
 const DIRS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
 const key = (q, r) => `${q},${r}`;
 
-const VOWEL_W = { a: 6, e: 12, i: 8, o: 6, u: 3.5 };
+const VOWEL_W = { a: 6, e: 13, i: 8, o: 6, u: 3.5 };
 const CONS_W = {
-  b: 2, c: 3, d: 5, f: 1.5, g: 4, h: 2, j: 0.5, k: 1.7, l: 5, m: 4, n: 7, p: 4,
-  qu: 0.5, r: 7, s: 8, t: 8, v: 1, w: 1.5, x: 0.4, y: 2.5, z: 0.4,
+  b: 2, c: 3, d: 4, f: 1.5, g: 4, h: 2, j: 0.5, k: 1.7, l: 5, m: 4, n: 7, p: 4,
+  qu: 0.5, r: 8, s: 8, t: 8, v: 1, w: 1.5, x: 0.4, y: 1.5, z: 0.4,
 };
 
 function pick(weights) {
@@ -574,7 +574,7 @@ function pickBanned(words) {
   return [...'abcdefghijklmnopqrstuvwxyz'].reduce((best, letter) => (off(letter) < off(best) ? letter : best));
 }
 
-// what the overlay shows about this round's goal (nothing while voting)
+// what the overlay shows about this round's goal (nothing while voting, or when nobody voted)
 const goalView = () => {
   if (!goal) return null;
   const { name, brief: task, target, bans } = goal;
@@ -597,11 +597,11 @@ function castVote(id, comment) {
   io.emit('votes', voteView());
 }
 
-// most votes wins; a tie, or no votes at all, is settled at random
+// most votes wins and a tie is settled at random; if nobody votes, the round is played without a goal
 function votedGoal() {
   const counts = voteView().goals.map((g) => g.votes);
   const best = Math.max(...counts);
-  return randomItem(offered.filter((_, i) => counts[i] === best));
+  return best ? randomItem(offered.filter((_, i) => counts[i] === best)) : null;
 }
 
 // the player credited with the most towards the goal; a tie goes to more points this round
@@ -674,7 +674,7 @@ function startRound(chosen) {
     solutions = solve(tiles);
     attempts++;
     // some goals also need the board to be able to carry them
-  } while ((solutions.size < MIN_WORDS || chosen.fits?.([...solutions.keys()]) === false) && attempts < 500);
+  } while ((solutions.size < MIN_WORDS || chosen?.fits?.([...solutions.keys()]) === false) && attempts < 500);
   claimed = new Map();
   roundScores = new Map();
   goal = chosen;
@@ -684,7 +684,7 @@ function startRound(chosen) {
     .sort((a, b) => wordPoints(b, solutions.get(b)) - wordPoints(a, solutions.get(a)))
     .slice(0, TOP_WORDS);
   state = 'playing';
-  console.log(`New round: ${goal.name}, ${solutions.size} words (${attempts} boards tried)`);
+  console.log(`New round: ${goal?.name ?? 'no goal'}, ${solutions.size} words (${attempts} boards tried)`);
   runClock(ROUND_SECONDS);
   io.emit('board', boardPayload());
 }
@@ -693,7 +693,7 @@ function startRound(chosen) {
 function finishMain() {
   // every goal's numbers, voted for or not, to help tune the targets
   console.log(`Goal progress: ${GOALS.map((g) => `${g.name} ${goalStatus(g).progress}/${g.target}`).join(', ')}`);
-  if (!goalStatus(goal).met) return endRound();
+  if (!goal || !goalStatus(goal).met) return endRound();
   bonus = true;
   payMvp();
   runClock(BONUS_SECONDS);
