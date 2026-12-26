@@ -38,6 +38,8 @@ const CLIMB_STEPS = 100; // tile tweaks tried per board: higher gives more words
 const SUFFIX_WEIGHT = 25; // extra words that each long word ending on the suffix is worth while tweaking
 const SUFFIX_WORD_LEN = 6; // shortest word that earns SUFFIX_WEIGHT
 const PLANTED_SUFFIX_LEN = 8; // shortest suffix word laid on the board
+const BRIDGE_TILES = 6; // single letters added to connect the planted words into more long words
+const BRIDGE_LEN = 8; // a bridge is scored on words from BIG_WORD to this many letters
 const MAX_REPEAT = 5;
 const MIN_LEN = 4;
 const MAX_LEN = 13;
@@ -214,6 +216,35 @@ function plantBoard(coords) {
   return { letters, tail: path.slice(-count) };
 }
 
+// A bridge is an empty tile where one letter would connect letters already down into new common 7 and 8
+// letter words. The one completing the most is filled, then the tiles are scanned again, so bridges can
+// build on each other.
+function layBridges(letters, cells) {
+  for (let i = 0; i < BRIDGE_TILES; i++) {
+    const spots = new Map(); // "q,r,letter" -> { q, r, letter, words it would complete }
+    const tiles = cells.map((c) => ({ ...c, letter: letters.get(key(c.q, c.r)) }));
+    const have = solve(tiles, BRIDGE_LEN, (spot, word) => {
+      if (word.length < BIG_WORD || !common.has(word)) return;
+      const id = `${spot.q},${spot.r},${spot.letter}`;
+      if (!spots.has(id)) spots.set(id, { ...spot, words: new Set() });
+      spots.get(id).words.add(word);
+    });
+    const used = [...letters.values()];
+    let best = [];
+    let most = 1;
+    for (const spot of spots.values()) {
+      const gain = [...spot.words].filter((w) => !have.has(w)).length; // words already spelled don't count
+      if (gain < most || used.filter((l) => l === spot.letter).length >= MAX_REPEAT) continue;
+      if (gain > most) best = [];
+      best.push(spot);
+      most = gain;
+    }
+    if (!best.length) return;
+    const { q, r, letter } = randomItem(best); // ties at random, for variety
+    letters.set(key(q, r), letter);
+  }
+}
+
 function buildBoard() {
   const coords = [];
   for (let q = -RADIUS; q <= RADIUS; q++) {
@@ -225,6 +256,7 @@ function buildBoard() {
   do planted = plantBoard(coords);
   while (!planted);
   const { letters, tail } = planted;
+  layBridges(letters, coords); // bridge tiles count as planted from here on
 
   // planted tiles count toward the 12 vowel target
   const vowelTarget = 12 + Math.floor(Math.random() * 3);
@@ -236,7 +268,7 @@ function buildBoard() {
   rest.forEach((c, i) => letters.set(key(c.q, c.r), fill[i]));
   const board = coords.map((c) => ({ q: c.q, r: c.r, letter: letters.get(key(c.q, c.r)) }));
 
-  // only unplanted tiles change, so the suffix and two-letter tile survive
+  // only unplanted tiles change, so the suffix, two-letter tile and bridges survive
   const open = new Set(rest.map((c) => key(c.q, c.r)));
   const loose = board.filter((t) => open.has(key(t.q, t.r)));
   let best = rate(board, tail);
@@ -281,14 +313,27 @@ const bonusCount = (path) => path.filter((c) => c.bonus).length;
 const wordPoints = (word, path) =>
   word.length * (word.length >= 10 ? 15 : word.length >= 7 ? 12 : 10) * (1 + bonusCount(path));
 
-function solve(tiles) {
+// Every word on the tiles, with its path. With onBridge given, tiles may be empty: a path may fill one of them
+// with any letter, and the words made that way go to onBridge instead.
+function solve(tiles, maxLen = MAX_LEN, onBridge) {
   const map = new Map(tiles.map((t) => [key(t.q, t.r), t]));
   const found = new Map(); // word -> path
   const visited = new Set();
   const pathStack = [];
   let letters = '';
+  let spot = null; // the empty tile filled on the current path
 
   function dfs(tile, node) {
+    if (!tile.letter) {
+      if (spot) return; // one empty tile per path
+      for (const letter of node.children.keys()) {
+        if (letter === 'q') continue; // the board only has "qu" tiles
+        spot = { q: tile.q, r: tile.r, letter };
+        dfs({ ...tile, letter }, node);
+      }
+      spot = null;
+      return;
+    }
     let next = node;
     for (const ch of tile.letter) {
       next = next.children.get(ch); // a Qu tile walks two trie steps
@@ -298,11 +343,14 @@ function solve(tiles) {
     visited.add(k);
     pathStack.push({ q: tile.q, r: tile.r, bonus: tile.bonus });
     letters += tile.letter;
-    // a word spelled more than one way keeps the path through the most bonus tiles
-    if (next.isWord && (!found.has(letters) || bonusCount(pathStack) > bonusCount(found.get(letters)))) {
-      found.set(letters, pathStack.slice());
+    if (next.isWord) {
+      if (spot) onBridge(spot, letters);
+      // a word spelled more than one way keeps the path through the most bonus tiles
+      else if (!found.has(letters) || bonusCount(pathStack) > bonusCount(found.get(letters))) {
+        found.set(letters, pathStack.slice());
+      }
     }
-    if (pathStack.length < MAX_LEN) {
+    if (pathStack.length < maxLen) {
       for (const [dq, dr] of DIRS) {
         const nb = map.get(key(tile.q + dq, tile.r + dr));
         if (nb && !visited.has(key(nb.q, nb.r))) dfs(nb, next);
