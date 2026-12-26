@@ -786,16 +786,20 @@ function handleComment({ userId, uniqueId, nickname, profilePictureUrl, comment 
   const id = String(userId || uniqueId || nickname);
   if (state === 'countdown') return castVote(id, comment);
   if (state !== 'playing') return;
-  const word = comment.toLowerCase().replace(/[^a-z]/g, '');
+  const user = { id, uniqueId, nickname: nickname || uniqueId, avatar: profilePictureUrl || '' };
+  // every word in the message counts, in the order typed (an apostrophe doesn't split one)
+  for (const word of comment.toLowerCase().replace(/['’]/g, '').split(/[^a-z]+/)) claimWord(user, word);
+}
+
+function claimWord(user, word) {
   if (!solutions.has(word) || claimed.has(word)) return;
 
   const path = solutions.get(word);
   const boost = bonus ? BONUS_MULTIPLIER : 1;
   const multiplier = (1 + bonusCount(path)) * boost;
   const points = wordPoints(word, path) * boost;
-  const user = { id, uniqueId, nickname: nickname || uniqueId, avatar: profilePictureUrl || '' };
   const at = ROUND_SECONDS - timeLeft; // seconds into the round, for the goals that care about timing
-  claimed.set(word, { word, id, points, nickname: user.nickname, avatar: user.avatar, path, at });
+  claimed.set(word, { word, id: user.id, points, nickname: user.nickname, avatar: user.avatar, path, at });
   addPoints(user, points, 1);
 
   io.emit('wordClaimed', {
