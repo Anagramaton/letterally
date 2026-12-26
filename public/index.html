@@ -75,8 +75,8 @@
   </div>
 
   <div id="scoreboards">
-    <div><h3>THIS ROUND</h3><div class="score-window"><div id="live-scores"></div></div></div>
-    <div><h3>TODAY</h3><div class="score-window"><div id="daily-scores"></div></div></div>
+    <h3 id="scores-title">THIS ROUND</h3>
+    <div class="score-window"><div id="scores"></div></div>
   </div>
 
   <div id="nice"></div>
@@ -191,53 +191,79 @@ function make(className, text = '', tag = 'div') {
 
 const wordCount = (n) => `${n} WORD${n === 1 ? '' : 'S'}`;
 
-// ranked row: the two bottom score lists, 4th/5th under the podium, and the all-time leaderboard
+// ranked row: the bottom leaderboard, 4th/5th under the podium, and the all-time results page
 function rankRow(p, i) {
   const row = make('live-row ' + (METALS[i] || ''));
   row.append(make('rank', i + 1, 'span'), makeAvatar(p.avatar, p.nickname), make('nick', p.nickname), make('pts', p.points));
   return row;
 }
 
-const VISIBLE_ROWS = 3;  // rows that fit in the .score-window
-const SCROLL_SPEED = 24; // stage pixels per second (one row every 3s)
+const VISIBLE_ROWS = 3;    // rows that fit in the .score-window
+const SCROLL_SPEED = 24;   // stage pixels per second (one row every 3s)
+const SCROLL_PAUSE = 3000; // ms a board rests on its first rows, and again on its last
 
-// A list that creeps upward in an endless loop. New rows are held until the scroll starts over,
-// so nothing changes mid-scroll. A list short enough to fit stays still and updates right away.
-function scrollingList(list) {
-  let build = () => [];
-  let anim = null;
-  function draw() {
-    const rows = build();
-    const scrolls = rows.length > VISIBLE_ROWS;
-    list.replaceChildren(...rows, ...(scrolls ? build() : [])); // a second copy makes the loop seamless
-    anim = null;
-    if (!scrolls) return;
-    const distance = list.children[rows.length].offsetTop - list.children[0].offsetTop;
-    anim = list.animate(
-      { transform: ['translateY(0)', `translateY(-${distance}px)`] },
-      { duration: distance / SCROLL_SPEED * 1000 });
-    anim.onfinish = draw;
-  }
-  return {
-    update(newBuild) {
-      build = newBuild;
-      if (!anim) draw();
-    },
-    clear() {
-      anim?.cancel();
-      build = () => [];
-      draw();
-    },
-  };
+// the one leaderboard at the bottom takes these in turn
+const scoreBoards = [
+  { title: 'THIS ROUND', players: [] },
+  { title: 'TODAY', players: [] },
+  { title: 'ALL TIME', players: [] },
+];
+const [roundBoard, todayBoard, allTimeBoard] = scoreBoards;
+let turn = 0;       // which board is on screen
+let rolling = null; // its pass; null while nobody is on any board
+
+function drawScores() {
+  const { title, players } = scoreBoards[turn];
+  $('scores-title').textContent = title;
+  $('scores').replaceChildren(...players.map((p, i) => {
+    const row = rankRow({ ...p, points: p.points.toLocaleString('en-US') }, i);
+    // this round's players are tallied from claims, which carry no word count
+    if (p.words !== undefined) row.append(make('words', wordCount(p.words), 'span'));
+    return row;
+  }));
 }
 
-const liveList = scrollingList($('live-scores'));
-const dailyList = scrollingList($('daily-scores'));
+// One pass of the first board with anyone on it, counting from `from`: rest, creep down to its
+// last row, rest, then on to the next board
+function showScores(from) {
+  rolling?.cancel();
+  rolling = null;
+  const next = scoreBoards.map((_, k) => (from + k) % scoreBoards.length).find((i) => scoreBoards[i].players.length);
+  turn = next ?? 0;
+  drawScores();
+  if (next === undefined) return;
+  const list = $('scores');
+  const rows = list.children;
+  const distance = rows.length > VISIBLE_ROWS ? rows[rows.length - VISIBLE_ROWS].offsetTop - rows[0].offsetTop : 0;
+  const duration = 2 * SCROLL_PAUSE + distance / SCROLL_SPEED * 1000;
+  const start = 'translateY(0)', end = `translateY(-${distance}px)`;
+  rolling = list.animate([
+    { transform: start },
+    { transform: start, offset: SCROLL_PAUSE / duration },
+    { transform: end, offset: 1 - SCROLL_PAUSE / duration },
+    { transform: end },
+  ], duration);
+  rolling.onfinish = () => showScores(turn + 1);
+  $('scoreboards').animate({ opacity: [0, 1] }, 500);
+}
+
+// Hands a board its latest players. A list mid-scroll keeps its rows, so nothing moves under the
+// reader's eyes; one short enough to sit still updates right away.
+function setBoard(board, players) {
+  board.players = players;
+  if (!rolling) showScores(turn);
+  else if (board === scoreBoards[turn] && $('scores').children.length <= VISIBLE_ROWS) drawScores();
+}
 
 // this round's top 10, built up from every claim
 function showRound() {
-  const players = [...roundScores.values()].sort((a, b) => b.points - a.points).slice(0, 10);
-  liveList.update(() => players.map(rankRow));
+  setBoard(roundBoard, [...roundScores.values()].sort((a, b) => b.points - a.points).slice(0, 10));
+}
+
+// today's and the all-time top 10, from the server's saved leaderboards (already sorted by points)
+function showSaved({ leaderboard, allTime }) {
+  setBoard(todayBoard, leaderboard || []);
+  setBoard(allTimeBoard, allTime || []);
 }
 
 function addRoundPoints({ nickname, avatar, points }) {
@@ -293,15 +319,6 @@ function showVotes({ goals }) {
     const text = make('vote-text');
     text.append(make('vote-name', g.name), make('vote-task', `${g.target} ${g.task}`));
     row.append(make('rank', i + 1, 'span'), text, make('vote-count', g.votes, 'span'));
-    return row;
-  }));
-}
-
-// today's top 10, from the server's saved daily leaderboard (already sorted by points)
-function showDaily(leaderboard) {
-  dailyList.update(() => (leaderboard || []).map((p, i) => {
-    const row = rankRow(p, i);
-    row.append(make('words', wordCount(p.words), 'span'));
     return row;
   }));
 }
@@ -420,7 +437,7 @@ const BOARD_CY = 520 + CY;             // board center in stage coordinates
 const RING_R = 420 * BOARD_SCALE + 14; // hugs the timer ring, which is drawn over the words
 const WORDS_BOX = { x0: 8, x1: 1072, y0: 8, y1: 1912 };
 // [left, top, right, bottom] on the stage
-const TAKEN = [[288, 428, 792, 498], [288, 1302, 792, 1372], [392, 1642, 1080, 1920]]; // the two goal lines, score lists
+const TAKEN = [[288, 428, 792, 498], [288, 1302, 792, 1372], [392, 1642, 1080, 1920]]; // the two goal lines, leaderboard
 const LATE = [[60, 264, 1020, 424], [0, 1642, 392, 1920]];     // under the banner and TikTok chat: used last
 const WORD_PX = 32;       // size of a 4 letter word before any shrinking
 const LEN_GROWTH = 0.045; // each extra letter is this much bigger
@@ -888,8 +905,9 @@ function resetRound(data) {
   renderBoard(data.tiles);
   clearWords();
   roundScores = new Map();
-  liveList.clear();
-  showDaily(data.leaderboard);
+  showRound(); // empties this round's board
+  showSaved(data);
+  showScores(0); // and the leaderboard starts over
   showGoal(data.goal);
   setTimer(data.timeLeft, true);
 }
@@ -915,7 +933,7 @@ socket.on('timer', ({ timeLeft, goal }) => {
 socket.on('wordClaimed', (d) => {
   addWord(d);
   showRound();
-  showDaily(d.leaderboard);
+  showSaved(d);
   showGoal(d.goal);
   enqueueClaim(d);
 });
@@ -928,7 +946,7 @@ socket.on('bonus', (d) => {
   showGoal(d.goal);
   addRoundPoints(d.goal.mvp);
   showRound();
-  showDaily(d.leaderboard);
+  showSaved(d);
   showNice('DOUBLE!');
   fanfare(true);
   confetti(110);

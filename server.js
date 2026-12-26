@@ -667,6 +667,9 @@ function payMvp() {
 }
 
 // ---------- Rounds ----------
+// the saved top 10s the overlay's leaderboard shows during a round
+const standings = () => ({ leaderboard: top(boards().scores), allTime: top(boards().allTime) });
+
 function boardPayload() {
   return {
     tiles,
@@ -674,7 +677,7 @@ function boardPayload() {
     foundWords: claimed.size,
     timeLeft,
     roundSeconds: bonus ? BONUS_SECONDS : ROUND_SECONDS,
-    leaderboard: top(boards().scores),
+    ...standings(),
     goal: goalView(),
   };
 }
@@ -745,7 +748,7 @@ function finishMain() {
   bonus = true;
   payMvp();
   runClock(BONUS_SECONDS);
-  io.emit('bonus', { seconds: BONUS_SECONDS, goal: goalView(), leaderboard: top(boards().scores) });
+  io.emit('bonus', { seconds: BONUS_SECONDS, goal: goalView(), ...standings() });
 }
 
 function endRound() {
@@ -804,7 +807,7 @@ function handleComment({ userId, uniqueId, nickname, profilePictureUrl, comment 
     path,
     foundWords: claimed.size,
     totalWords: solutions.size,
-    leaderboard: top(boards().scores),
+    ...standings(),
     goal: goalView(),
   });
 }

@@ -564,20 +564,17 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 .live-row.silver, .place.silver { --metal: linear-gradient(135deg, #f4f6f8, #aab3ba 30%, #e9eef2 50%, #8a949b 75%, #d3dade); --edge: #e9eef2; --ink: #1d2b30; }
 .live-row.bronze, .place.bronze { --metal: linear-gradient(135deg, #f0c29a, #b8733a 30%, #e3a574 50%, #8c4f22 75%, #d89a63); --edge: #e3a574; --ink: #2a1408; }
 
-/* ---------- Scores for this round + today (bottom mid to right; bottom left is TikTok chat, so words only go there late) ---------- */
+/* ---------- Leaderboard: this round, today, all time (bottom mid to right; bottom left is TikTok chat, so words only go there late) ---------- */
 #scoreboards {
   position: absolute;
   left: 400px;
   right: 40px;
   top: 1650px;
-  display: flex;
-  gap: 12px;
   pointer-events: none;
   z-index: 10;
 }
 
-#scoreboards > div { flex: 1; min-width: 0; }
-#live-scores, #daily-scores { display: flex; flex-direction: column; gap: 8px; }
+#scores { display: flex; flex-direction: column; gap: 8px; }
 /* shows three rows of a scrolling list; the padding leaves room for the gold glow */
 .score-window { height: 220px; margin: -6px -10px; padding: 6px 10px; overflow: hidden; }
 
@@ -614,25 +611,19 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 .live-row.silver { border-color: var(--edge); box-shadow: 0 0 14px rgba(220, 230, 240, 0.4); }
 .live-row.bronze { border-color: var(--edge); box-shadow: 0 0 12px rgba(217, 130, 79, 0.35); }
 
-/* half-width columns: name on the first line, score (and today's word count) on the second */
+/* taller than the usual score row, to read on a phone */
 #scoreboards .live-row {
-  display: grid;
-  grid-template-columns: auto auto auto minmax(0, 1fr);
-  align-content: center;
-  align-items: center;
-  column-gap: 8px;
-  row-gap: 2px;
   height: 64px;
-  padding: 0 10px 0 6px;
+  padding: 0 22px 0 8px;
   border-radius: 32px;
   animation: none; /* no pop when the list is redrawn */
 }
 
-#scoreboards .rank { grid-row: span 2; width: 30px; height: 30px; font-size: 18px; }
-#scoreboards .avatar { grid-row: span 2; width: 46px; height: 46px; font-size: 22px; }
-#scoreboards .nick { grid-column: 3 / -1; font-size: 22px; line-height: 1.2; }
-#scoreboards .pts { grid-column: 3; font-size: 24px; }
-#scoreboards .words { grid-column: 4; font: 700 16px/1 'Segoe UI', Arial, sans-serif; letter-spacing: 0.08em; color: #9fe8d2; white-space: nowrap; }
+#scoreboards .rank { width: 34px; height: 34px; font-size: 20px; }
+#scoreboards .avatar { width: 46px; height: 46px; font-size: 22px; }
+#scoreboards .nick { font-size: 28px; }
+#scoreboards .pts { font-size: 30px; }
+#scoreboards .words { width: 120px; text-align: right; font: 700 18px/1 'Segoe UI', Arial, sans-serif; letter-spacing: 0.08em; color: #9fe8d2; white-space: nowrap; }
 
 /* ---------- Team goal: written into the board's frame, the goal in its top edge and progress in its bottom edge ---------- */
 #goal { display: none; }
