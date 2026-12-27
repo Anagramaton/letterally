@@ -8,6 +8,7 @@ import { Server } from 'socket.io';
 import { TikTokLiveConnection, WebcastEvent, ControlEvent } from 'tiktok-live-connector';
 import wordlists from 'wordlist-english';
 import curseWords from './words/curseWords.js';
+import extraWords from './words/extraWords.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -86,16 +87,16 @@ async function loadWords() {
       console.error(`Failed to load wordList_${n}.js:`, err.message);
     }
   }
-  curseWords.forEach(insertWord);
+  [...curseWords, ...extraWords].forEach(insertWord); // what the numbered lists leave out
   // a planted word has to be one players can claim
   const claimable = (word) => [...word].reduce((node, ch) => node?.children.get(ch), root)?.isWord;
   COMPOUNDS = COMPOUNDS.filter(claimable);
   SUFFIX_WORDS = SUFFIXES.map((suffix) => ({
     suffix,
     words: [...common].filter((w) => /^[a-pr-z]+$/.test(w) && w.length >= PLANTED_SUFFIX_LEN && w.length <= MAX_LEN
-      && w.endsWith(suffix) && claimable(w)),
+      && w.includes(suffix) && claimable(w)),
   })).filter((s) => s.words.length);
-  console.log(`Loaded ${count + curseWords.length} words into trie`);
+  console.log(`Loaded ${count + curseWords.length + extraWords.length} words into trie`);
 }
 
 // words most people know (SCOWL frequency levels up to 35). The missed list and the team goals' board
@@ -141,9 +142,10 @@ function pick(weights) {
   return entries[0][0];
 }
 
-// Each board gets a long word ending in a common suffix and a compound word, each laid along a connected
-// path of tiles (the two may share tiles), and one two-letter tile, which sits inside those words if it can.
-const SUFFIXES = ['ally', 'ness', 'less', 'berry', 'tive', 'woman', 'women', 'ively', 'ence', 'ancy', 'tion', 'ment', 'ing', 'lly', 'iest', 'graphy',  'ier', 'ture', 'man', 'some', 'able', 'ist', 'ish', 'ship', 'tic', 'tor'];
+// Each board gets a long word with a common suffix anywhere in it and a compound word, each laid along a
+// connected path of tiles (the two may share tiles), and one two-letter tile, which sits inside those words
+// if it can.
+const SUFFIXES = ['ally', 'ness', 'less', 'berry', 'tive', 'woman', 'women', 'ively', 'ence', 'ancy', 'tions', 'ment', 'ings', 'lly', 'iest', 'graphy',  'iers', 'ture', 'man', 'some', 'able', 'ist', 'ish', 'ship', 'tic', 'tor'];
 const MULTI_TILES = ['er', 'ed', 're', 'un', 'on', 'an', 'ce', 'ch', 'ie', 'nt', 'co', 'in', 'll', 'ss', 'ea', 'al', 'ly'];
 const randomItem = (arr) => arr[Math.floor(Math.random() * arr.length)];
 // shuffles in place (Fisher-Yates) and returns the same array
@@ -214,10 +216,10 @@ function plantBoard(coords) {
     const spot = randomItem(coords.filter((c) => !letters.has(key(c.q, c.r))));
     letters.set(key(spot.q, spot.r), randomItem(MULTI_TILES));
   }
-  // the tiles that spell the suffix
-  let count = 0;
-  for (let length = 0; length < suffix.length; length += parts.at(-count).length) count++;
-  return { letters, tail: path.slice(-count) };
+  // the tiles that spell the suffix, where it last appears in the word
+  const tileOf = parts.flatMap((part, i) => Array(part.length).fill(i)); // tile index of each letter
+  const start = long.lastIndexOf(suffix);
+  return { letters, tail: path.slice(tileOf[start], tileOf[start + suffix.length - 1] + 1) };
 }
 
 // A bridge is an empty tile where one letter would connect letters already down into new common 7 and 8
