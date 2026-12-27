@@ -301,8 +301,9 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 @keyframes tile-flip { from { transform: scaleX(0); } 60% { transform: scale(1.2, 1.1); } }
 @keyframes tile-hop { 40% { transform: translateY(-22px) scale(1.15); } }
 
-/* 10+ letters: the rest of the board blacks out and lightning jumps from tile to tile */
-#board.storm .tile:not(.volt) { filter: brightness(0.22); }
+/* 10+ letters: the rest of the board blacks out and lightning jumps from tile to tile
+   (secret words borrow the blackout for their comet tiles) */
+#board.storm .tile:not(.volt, .comet) { filter: brightness(0.22); }
 .tile.volt { animation: tile-slam 0.5s ease-out; }
 
 #trail { fill: none; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
@@ -504,6 +505,51 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
   75% { transform: scale(1.09) rotate(2.5deg); }
 }
 @keyframes tile-slam { 40% { transform: scale(1.4) rotate(12deg); } }
+
+/* ---------- Secret words: the banner does what the clip says (the moves are in index.html) ---------- */
+#banner.secret { left: 20px; right: 20px; height: 180px; } /* any length fits beside the points */
+#banner.golden {
+  background: linear-gradient(110deg, #c8964a, #fff0c0 20%, #f5c453 40%, #b07a34 55%, #fff0c0 70%, #c8964a) 0 0 / 300% 100%;
+  color: #2a1408;
+  border-color: #fff0c0;
+  border-radius: 20px;
+  outline: 4px dashed #8a5a12; /* a ticket's perforated edge */
+  outline-offset: -18px;
+  box-shadow: 0 0 60px rgba(245, 196, 83, 0.95);
+  animation: shimmer 2s linear infinite;
+}
+#banner-avatar, .secret #banner-text { position: relative; }
+/* sized to their text, so they can cross to the other end of their line */
+.secret #banner-nick, .secret #banner-word { width: fit-content; max-width: 100%; }
+#banner-word .w, #banner-word .ch { display: inline-block; position: relative; }
+
+/* the red marker */
+.slash {
+  position: absolute;
+  left: -10px;
+  right: -10px;
+  top: calc(50% - 8px);
+  height: 16px;
+  border: 3px solid #fff;
+  border-radius: 8px;
+  background: #d7263d;
+  rotate: -4deg;
+  z-index: 2;
+}
+/* the chocolate bar over the middle letters */
+.choc {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  border: 3px solid #3a190b;
+  border-radius: 8px;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 34px, rgba(0, 0, 0, 0.4) 34px 39px),
+    linear-gradient(180deg, #8a4b2a, #52250f);
+  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.25), 0 6px 12px rgba(0, 0, 0, 0.45);
+}
+.huh { position: absolute; left: -20px; top: -32px; rotate: -16deg; font-size: 46px; color: #fff; text-shadow: 0 0 8px #000, 0 3px 0 #2a1408; }
+.hat { position: absolute; left: 0; right: 0; top: -54px; font-size: 68px; line-height: 1; text-align: center; }
 
 /* ---------- Timer ring (built into the board) ---------- */
 #bar-track, #bar-fill { fill: none; stroke-width: 10; stroke-linejoin: round; stroke-linecap: round; }

@@ -105,6 +105,7 @@ const wordsAtLevels = (levels) => new Set(['english', 'english/american', 'engli
   .flatMap((dialect) => levels.flatMap((level) => wordlists[`${dialect}/${level}`])));
 const common = wordsAtLevels([10, 20, 35]);
 for (const word of secretWords) common.delete(word);
+const secrets = new Set(secretWords); // the overlay gives a claim of one its own routine
 
 // Compound words, found by splitting everyday words into two everyday words. A part that is really an
 // affix or fragment doesn't count. Parts come from levels 10 and 20: level 35 parts make many more false compounds.
@@ -818,6 +819,7 @@ function claimWord(user, typed) {
     path,
     foundWords: claimed.size,
     totalWords: solutions.size,
+    secret: secrets.has(word),
     ...standings(),
     goal: goalView(),
   });
@@ -826,11 +828,13 @@ function claimWord(user, typed) {
 // Local testing only (run with TEST_MODE=1):
 //   /say?word=planet&nick=Mia   claim one word as a fake player
 //   /say?auto=40                claim 40 random unclaimed words, one every 0.3s
+//   /say?auto=1&secret=1        ...picking only from the secret words on this board
 if (process.env.TEST_MODE) {
   const fakeNames = ['Mia', 'andre', 'sam_plays', 'Jo', 'luna.k', 'WordWizard99', 'Kai'];
   app.get('/say', (req, res) => {
     const words = req.query.auto
-      ? [...solutions.keys()].filter((w) => !claimed.has(w)).sort(() => Math.random() - 0.5).slice(0, Number(req.query.auto))
+      ? [...solutions.keys()].filter((w) => !claimed.has(w) && (!req.query.secret || secrets.has(w)))
+        .sort(() => Math.random() - 0.5).slice(0, Number(req.query.auto))
       : [String(req.query.word || '')];
     words.forEach((word, i) => {
       const nickname = req.query.nick || fakeNames[Math.floor(Math.random() * fakeNames.length)];

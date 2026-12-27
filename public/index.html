@@ -189,6 +189,13 @@ function make(className, text = '', tag = 'div') {
   return node;
 }
 
+// one span per character, each told its place (--i) for staggered animations
+const letterSpans = (text, className = '') => [...text].map((ch, i) => {
+  const span = make(className, ch, 'span');
+  span.style.setProperty('--i', i);
+  return span;
+});
+
 const wordCount = (n) => `${n} WORD${n === 1 ? '' : 'S'}`;
 
 // ranked row: the bottom leaderboard, 4th/5th under the podium, and the all-time results page
@@ -398,6 +405,17 @@ function clearHighlights() {
   $('trail').replaceChildren();
 }
 
+const tileAt = (c) => tileEls.get(`${c.q},${c.r}`);
+
+// a path's comet tiles hop one after another, in the order given
+function hop(path) {
+  path.forEach((c, i) => {
+    const g = tileAt(c);
+    g?.style.setProperty('--d', `${i * 0.07}s`);
+    g?.classList.add('hop');
+  });
+}
+
 function svgEl(tag, attrs) {
   const node = document.createElementNS(NS, tag);
   for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
@@ -605,11 +623,7 @@ function addWord(w, still) {
   el.dataset.len = len;
   el.style.rotate = (Math.random() * 6 - 3).toFixed(1) + 'deg';
   const word = make('word', '', 'span');
-  [...w.word].forEach((ch, i) => {
-    const letter = make('ch', ch, 'span');
-    letter.style.setProperty('--i', i);
-    word.append(letter);
-  });
+  word.append(...letterSpans(w.word, 'ch'));
   el.style.setProperty('--n', len);
   el.append(word);
   $('words-grid').append(el);
@@ -792,6 +806,9 @@ async function fireworks(myEpoch) {
 
 function showBanner(d, legendary) {
   const banner = $('banner');
+  // a secret word's routine leaves the banner rearranged: undo that before the next claim
+  banner.getAnimations({ subtree: true }).forEach((a) => a.cancel());
+  banner.classList.remove('secret', 'golden');
   banner.classList.toggle('legendary', legendary);
   const av = $('banner-avatar');
   av.replaceChildren(makeAvatar(d.avatar, d.nickname));
@@ -803,11 +820,7 @@ function showBanner(d, legendary) {
 
 // the big shout over the banner, one animated span per letter
 function showNice(text) {
-  $('nice').replaceChildren(...[...text].map((ch, i) => {
-    const s = make('', ch, 'span');
-    s.style.setProperty('--i', i);
-    return s;
-  }));
+  $('nice').replaceChildren(...letterSpans(text));
 }
 
 function endClaimFx() {
@@ -821,6 +834,7 @@ function endClaimFx() {
 function cancelClaims() {
   epoch++;
   animChain = Promise.resolve();
+  stopClip();
   endClaimFx();
   stage.classList.remove('epic');
   stage.querySelectorAll('.particle').forEach((p) => p.remove());
@@ -832,6 +846,7 @@ async function playClaim(d, myEpoch) {
   const stale = () => myEpoch !== epoch;
   if (stale()) return; // claims still queued when the round ended must not bring the banner back
   clearHighlights();
+  if (d.secret) return playSecret(d, stale);
   stage.classList.toggle('epic', epic);
   showBanner(d, legendary);
   if (legendary) {
@@ -850,7 +865,7 @@ async function playClaim(d, myEpoch) {
   const step = epic ? 200 : 120;
   let prev = null;
   for (const [i, c] of d.path.entries()) {
-    const g = tileEls.get(`${c.q},${c.r}`);
+    const g = tileAt(c);
     const p = hexToPixel(c.q, c.r);
     const x = CX + (p.x - CX) * BOARD_SCALE, y = BOARD_CY + (p.y - CY) * BOARD_SCALE;
     if (prev) {
@@ -873,11 +888,7 @@ async function playClaim(d, myEpoch) {
     // once the last tile has landed, the word hops in reading order
     await sleep(300);
     if (stale()) return;
-    d.path.forEach((c, i) => {
-      const g = tileEls.get(`${c.q},${c.r}`);
-      g?.style.setProperty('--d', `${i * 0.07}s`);
-      g?.classList.add('hop');
-    });
+    hop(d.path);
   }
   if (legendary) fanfare(epic);
   if (epic) {
@@ -890,6 +901,98 @@ async function playClaim(d, myEpoch) {
   endClaimFx();
   await sleep(250);
   if (!stale()) stage.classList.remove('epic'); // after the banner has faded, so it keeps its look
+}
+
+// ---------- Secret words: the banner does what the clip says ----------
+// ms from the banner popping up to each line of the clip (change these to nudge the sync), then to leaving
+const CUES = { wait: 500, strike: 1000, reverse: 2200, thanks: 3300, leave: 4600 };
+
+// how far el has to move to sit where its mirror image would be inside box
+const mirror = (el, box) => box.clientWidth - 2 * el.offsetLeft - el.offsetWidth;
+
+async function playSecret(d, stale) {
+  showBanner(d, false);
+  playClip();
+  const banner = $('banner'), avatar = $('banner-avatar'), text = $('banner-text');
+  const nick = $('banner-nick'), line = $('banner-word'), pts = $('banner-pts');
+  banner.classList.add('secret'); // wider, so a word of any length fits
+
+  // the word as separate letters, so they can trade places
+  const word = make('w', '', 'span');
+  const letters = letterSpans(d.word, 'ch');
+  const first = letters[0], last = letters[letters.length - 1];
+  const slash = make('slash', '', 'span'), choc = make('choc', '', 'span');
+  word.append(...letters, slash, choc);
+  line.replaceChildren(word);
+  const huh = make('huh', '?!', 'span'), hat = make('hat', '🎩', 'span');
+  avatar.append(huh, hat);
+  first.style.zIndex = last.style.zIndex = 1; // these two fly over the chocolate, not under it
+  choc.style.left = `${last.offsetWidth}px`; // the last letter ends up first, and the first last
+  choc.style.width = `${word.clientWidth - first.offsetWidth - last.offsetWidth}px`;
+
+  // Every move is set up now and waits for its cue in `delay`, so they all run off the same start as
+  // the clip. "Wait a minute": a double-take
+  banner.animate({ transform: ['none', 'scale(0.9) rotate(-5deg)', 'scale(1.03) rotate(2deg)', 'none'] },
+    { delay: CUES.wait, duration: 450 });
+  huh.animate({ opacity: [0, 1, 1, 0], scale: [0.2, 1.4, 1, 1], offset: [0, 0.15, 0.9, 1] },
+    { delay: CUES.wait, duration: CUES.reverse - CUES.wait, fill: 'both' });
+  const mid = banner.offsetTop + banner.offsetHeight / 2;
+  particle('flash', 0, 0, `radial-gradient(ellipse 720px 260px at 540px ${mid}px, transparent 75%, rgba(0, 0, 0, 0.8))`,
+    { opacity: [0, 1, 1, 0], offset: [0, 0.08, 0.9, 1] },
+    { delay: CUES.wait, duration: CUES.leave - CUES.wait, fill: 'both' });
+
+  // "Strike that": a red marker, and the banner flinches
+  const drawn = { clipPath: ['inset(0 100% 0 0)', 'inset(0 0% 0 0)'] };
+  slash.animate(drawn, { delay: CUES.strike, duration: 200, fill: 'both' });
+  banner.animate({ translate: ['0 0', '-16px 5px', '12px -3px', '0 0'] },
+    { delay: CUES.strike + 100, duration: 250 });
+
+  // "Reverse it": the marker runs backwards, the letters leapfrog into reverse order (one over, the
+  // next under), and the two ends of the banner trade places
+  slash.animate(drawn, { delay: CUES.reverse, duration: 180, direction: 'reverse', fill: 'forwards' });
+  letters.forEach((letter, i) => {
+    const dx = mirror(letter, word), lift = i % 2 ? -60 : 60;
+    const timing = { delay: CUES.reverse + i * 25, duration: 600, easing: 'ease-in-out', fill: 'forwards' };
+    letter.animate({ translate: ['0 0', `${dx / 2}px ${lift}px`, `${dx}px 0`], rotate: ['0deg', '180deg', '360deg'] },
+      timing);
+    // the middle ones melt away at the top of their leap, before their order turns round, so the
+    // word is never there to read
+    if (letter !== first && letter !== last) letter.animate({ opacity: [1, 1, 0, 0], offset: [0, 0.3, 0.5, 1] }, timing);
+  });
+  choc.animate({ opacity: [0, 1], translate: ['0 -90px', '0 0'], scale: [1.6, 1] },
+    { delay: CUES.reverse + 300, duration: 220, easing: 'ease-in', fill: 'both' });
+  const swap = { delay: CUES.reverse, duration: 600, easing: 'ease-in-out', fill: 'forwards' };
+  for (const [el, box] of [[avatar, banner], [text, banner], [pts, banner], [nick, text], [line, text]]) {
+    el.animate({ translate: ['0 0', `${mirror(el, box)}px 0`] }, swap);
+  }
+  avatar.firstChild.animate({ rotate: ['0deg', '360deg'] }, swap); // the picture rolls across
+
+  // "Thank you": a top hat, a bow, and the points take one too
+  hat.animate({ opacity: [0, 1], translate: ['0 -120px', '0 0'], rotate: ['-50deg', '-12deg'] },
+    { delay: CUES.thanks, duration: 320, easing: 'cubic-bezier(0.3, 1.6, 0.5, 1)', fill: 'both' });
+  const tip = (deg, size) => `perspective(900px) rotateX(${deg}deg) scale(${size})`; // shrunk to stay on screen
+  banner.animate({ transform: [tip(0, 1), tip(-40, 0.9), tip(0, 1)], transformOrigin: ['50% 100%', '50% 100%', '50% 100%'] },
+    { delay: CUES.thanks + 150, duration: 650, easing: 'ease-in-out' });
+  pts.animate({ scale: [1, 1.5, 1] }, { delay: CUES.thanks, duration: 400 });
+
+  // the board's share: the path lights up before anyone says a word
+  const step = Math.min(120, 400 / d.path.length);
+  d.path.forEach((c, i) => setTimeout(() => { if (!stale()) tileAt(c)?.classList.add('comet'); }, i * step));
+  await sleep(CUES.wait);
+  if (stale()) return;
+  banner.classList.add('golden');
+  boardEl.classList.add('storm');
+  await sleep(CUES.reverse - CUES.wait);
+  if (stale()) return;
+  hop([...d.path].reverse()); // last tile to first
+  await sleep(CUES.thanks - CUES.reverse);
+  if (stale()) return;
+  const hatX = banner.offsetLeft + banner.clientWidth - avatar.offsetLeft - avatar.offsetWidth / 2;
+  burst(hatX, mid, ['#f5c453', '#fff7d6'], 24, 2, 'star');
+  await sleep(CUES.leave - CUES.thanks);
+  if (stale()) return;
+  endClaimFx();
+  await sleep(250);
 }
 
 function enqueueClaim(d) {
@@ -1005,11 +1108,17 @@ function fanfare(epic) {
 const MUSIC_URL = '/audio/hypnotic%20Groovy.ogg';
 const MUSIC_VOLUME = 0.2;
 const MUSIC_LOOP_AT = 187.75; // 3:07.75
+let musicGain = null;
+
+// a sound file, fetched and decoded, ready for a buffer source
+async function loadSound(ctx, url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  return ctx.decodeAudioData(await res.arrayBuffer());
+}
 
 async function startMusic(ctx) {
-  const res = await fetch(MUSIC_URL);
-  if (!res.ok) throw new Error(`${MUSIC_URL}: HTTP ${res.status}`);
-  const track = await ctx.decodeAudioData(await res.arrayBuffer());
+  const track = await loadSound(ctx, MUSIC_URL);
   // mix the opening into the ending; after that, looping jumps to just past the mixed-in opening
   const at = Math.round(MUSIC_LOOP_AT * track.sampleRate);
   const tail = track.length - at;
@@ -1017,16 +1126,39 @@ async function startMusic(ctx) {
     const samples = track.getChannelData(c);
     for (let i = 0; i < tail; i++) samples[at + i] += samples[i];
   }
-  const gain = ctx.createGain();
-  gain.gain.value = MUSIC_VOLUME;
+  musicGain = ctx.createGain();
+  musicGain.gain.value = MUSIC_VOLUME;
   const source = ctx.createBufferSource();
   source.buffer = track;
   source.loop = true;
   source.loopStart = tail / track.sampleRate;
   source.loopEnd = track.length / track.sampleRate;
-  source.connect(gain).connect(ctx.destination);
+  source.connect(musicGain).connect(ctx.destination);
   source.start();
 }
+
+// ---------- Secret word clip ----------
+const CLIP_URL = '/audio/ReverseIt.ogg';
+const CLIP_VOLUME = 1;
+const CLIP_DUCK = 0.25; // the music's share of its usual volume while the clip talks
+let clip = null;        // decoded once audio is unlocked
+let clipSource = null;  // the one playing, so that a new round can cut it off
+
+function playClip() {
+  if (audio?.state !== 'running' || !clip) return; // same rule as tone()
+  const source = audio.createBufferSource();
+  const gain = audio.createGain();
+  source.buffer = clip;
+  gain.gain.value = CLIP_VOLUME;
+  source.connect(gain).connect(audio.destination);
+  const music = (share) => musicGain?.gain.setTargetAtTime(MUSIC_VOLUME * share, audio.currentTime, 0.1);
+  music(CLIP_DUCK);
+  source.onended = () => { if (source === clipSource) music(1); }; // also fires when cut off
+  clipSource = source;
+  source.start();
+}
+
+const stopClip = () => clipSource?.stop();
 
 // browsers block audio until the player interacts, so start on their first click or keypress
 const unlockAudio = new AbortController();
@@ -1036,6 +1168,8 @@ for (const type of ['click', 'keydown']) {
     audio = new AudioContext();
     audio.resume(); // still inside the click/keypress, so the browser allows it
     startMusic(audio).catch((err) => console.error('Background music failed to start:', err));
+    loadSound(audio, CLIP_URL).then((buffer) => { clip = buffer; })
+      .catch((err) => console.error('Secret word clip failed to load:', err));
   }, { capture: true, signal: unlockAudio.signal });
 }
 
