@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
 import { Server } from 'socket.io';
 import { TikTokLiveConnection, WebcastEvent, ControlEvent } from 'tiktok-live-connector';
 import wordlists from 'wordlist-english';
-import curseWords from './words/curseWords.js';
+import secretWords from './words/secretWords.js';
 import extraWords from './words/extraWords.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -87,7 +87,7 @@ async function loadWords() {
       console.error(`Failed to load wordList_${n}.js:`, err.message);
     }
   }
-  [...curseWords, ...extraWords].forEach(insertWord); // what the numbered lists leave out
+  [...secretWords, ...extraWords].forEach(insertWord); // what the numbered lists leave out
   // a planted word has to be one players can claim
   const claimable = (word) => [...word].reduce((node, ch) => node?.children.get(ch), root)?.isWord;
   COMPOUNDS = COMPOUNDS.filter(claimable);
@@ -96,7 +96,7 @@ async function loadWords() {
     words: [...common].filter((w) => /^[a-pr-z]+$/.test(w) && w.length >= PLANTED_SUFFIX_LEN && w.length <= MAX_LEN
       && w.includes(suffix) && claimable(w)),
   })).filter((s) => s.words.length);
-  console.log(`Loaded ${count + curseWords.length + extraWords.length} words into trie`);
+  console.log(`Loaded ${count + secretWords.length + extraWords.length} words into trie`);
 }
 
 // words most people know (SCOWL frequency levels up to 35). The missed list and the team goals' board
@@ -104,8 +104,7 @@ async function loadWords() {
 const wordsAtLevels = (levels) => new Set(['english', 'english/american', 'english/british']
   .flatMap((dialect) => levels.flatMap((level) => wordlists[`${dialect}/${level}`])));
 const common = wordsAtLevels([10, 20, 35]);
-// curse words can be claimed, but the game never shows one itself (missed list, planted words, Top 5)
-for (const word of curseWords) common.delete(word);
+for (const word of secretWords) common.delete(word);
 
 // Compound words, found by splitting everyday words into two everyday words. A part that is really an
 // affix or fragment doesn't count. Parts come from levels 10 and 20: level 35 parts make many more false compounds.

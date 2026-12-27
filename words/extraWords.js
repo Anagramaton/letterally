@@ -1,5 +1,5 @@
 // Everyday words that the numbered word lists leave out, one first letter per line. Add more here.
-// Unlike curse words, the game can also show these itself (planted words, missed list, Top 5).
+// Unlike secret words, the game can also show these itself (planted words, missed list, Top 5).
 export default [
   'appendicitis', 'arthritis', 'autobiography',
   'balls', 'bareback', 'bestial', 'bibliographic', 'bibliography', 'biography', 'bondage', 'breasts', 'bronchitis', 'butt',
