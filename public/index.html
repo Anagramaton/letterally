@@ -81,6 +81,9 @@
 
   <div id="nice"></div>
 
+  <div id="prepare"><span>PREPARE FOR<br>LIGHTS OUT</span></div>
+  <div id="achieved">BONUS ACHIEVED</div>
+
   <div id="banner">
     <div id="banner-avatar"></div>
     <div id="banner-text">
@@ -287,18 +290,29 @@ function fitLine(el, max) {
   while (el.scrollWidth > el.clientWidth && --size > 18);
 }
 
+let secured = 0; // what the goal has secured so far, to spot it securing more
+
 // the goal in the top edge of the board's frame, its progress in the bottom edge: progress towards the goal (or why it is lost), then the MVP once the
 // double-points time starts
 function showGoal(goal) {
   const mvp = goal?.mvp;
   const lost = goal?.failed;
   stage.classList.toggle('bonus', Boolean(mvp));
-  stage.classList.toggle('dark', Boolean(goal?.dark)); // Lights Out: the letters are hidden
+  stage.classList.toggle('dark', Boolean(goal?.dark)); // Lights Out: the letters are hidden...
+  $('prepare').classList.toggle('show', Boolean(goal?.prepare)); // ...after this warning
+  // a goal reached, or its second tier: BONUS ACHIEVED fades in and out under the board
+  const level = goal?.met && !mvp ? goal.won || 1 : 0;
+  if (level > secured) {
+    $('achieved').animate({ opacity: [0, 1, 0.2, 1, 1, 0], offset: [0, 0.15, 0.35, 0.55, 0.8, 1] }, 4500);
+  }
+  secured = level;
   // Banned Letter: the tiles holding it are red while the goal is still alive.
-  // Board Sweep: the tiles a word has used are gold
+  // Board Sweep: the tiles a word has used are gold.
+  // Lights Out: the tiles brought back by a word show their letters
   for (const [spot, g] of tileEls) {
     g.classList.toggle('banned', Boolean(goal?.banned) && !lost && g.dataset.letters.includes(goal.banned));
     g.classList.toggle('gilded', Boolean(goal?.used?.includes(spot)));
+    g.classList.toggle('revealed', Boolean(goal?.revealed?.includes(spot)));
   }
   const bar = $('goal');
   bar.classList.toggle('show', Boolean(goal));
@@ -324,7 +338,7 @@ function showVotes({ goals }) {
   $('goal-list').replaceChildren(...goals.map((g, i) => {
     const row = make('live-row' + (g.votes && g.votes === most ? ' leading' : ''));
     const text = make('vote-text');
-    text.append(make('vote-name', g.name), make('vote-task', `${g.target} ${g.task}`));
+    text.append(make('vote-name', g.name), make('vote-task', g.task));
     row.append(make('rank', i + 1, 'span'), text, make('vote-count', g.votes, 'span'));
     return row;
   }));

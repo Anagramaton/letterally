@@ -237,8 +237,8 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
   transition: opacity 0.6s;
 }
 
-/* Lights Out: the letters are gone (the blue tiles keep their 2×) */
-#stage.dark .tile text:not(.bonus-tag) { opacity: 0; }
+/* Lights Out: the letters are gone except on tiles a word has brought back (the blue tiles keep their 2×) */
+#stage.dark .tile:not(.revealed) text:not(.bonus-tag) { opacity: 0; }
 
 /* the two bonus tiles are blue (must stay after .tile .hex and before .lit, .comet and .volt) */
 .bonus-1 .hex, .bonus-2 .hex { fill: url(#hexCobalt); stroke: #c6d8ff; stroke-width: 4; filter: drop-shadow(0 0 12px #3e6bff); }
@@ -701,6 +701,45 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 #goal-name, #goal-task { min-width: 0; overflow: hidden; white-space: nowrap; }
 #goal-task { font-family: 'Segoe UI', Arial, sans-serif; font-weight: 700; color: #eafff7; }
 #goal-count { flex: none; font-size: 34px; color: #f5c453; white-space: nowrap; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.75); }
+
+/* ---------- Team goal signs ---------- */
+#prepare, #achieved {
+  position: absolute;
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 30;
+}
+
+/* Lights Out: the warning above the board while it is memorised, fading slowly out and back */
+#prepare {
+  left: 0;
+  right: 0;
+  top: 140px;
+  font-size: 110px;
+  line-height: 1.2;
+  color: #fff2d8;
+  text-shadow: 0 0 30px #f5c453, 0 0 70px #d9824f;
+  transition: opacity 0.8s;
+}
+#prepare.show { opacity: 1; }
+#prepare span { display: block; animation: breathe 3s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: 0.15; } }
+
+/* under the board when a goal is reached (the fade is in index.html), backed so the found words don't show through */
+#achieved {
+  left: 50%;
+  top: 1392px;
+  transform: translateX(-50%);
+  width: max-content;
+  padding: 4px 48px;
+  border: 4px solid #f7e3a6;
+  border-radius: 70px;
+  background: #0b171b;
+  box-shadow: 0 0 40px rgba(245, 196, 83, 0.85);
+  font-size: 68px;
+  color: #f5c453;
+}
 
 /* ---------- Results + countdown ---------- */
 /* Results are four pages: the missed words (#summary), which fades out after --swap seconds, then the
