@@ -307,11 +307,11 @@ function showGoal(goal) {
   }
   secured = level;
   // Banned Letter: the tiles holding it are red while the goal is still alive.
-  // Board Sweep: the tiles a word has used are gold.
+  // Golden Letter: the tiles holding it are gold. Board Sweep: so are the tiles a word has used.
   // Lights Out: the tiles brought back by a word show their letters
   for (const [spot, g] of tileEls) {
     g.classList.toggle('banned', Boolean(goal?.banned) && !lost && g.dataset.letters.includes(goal.banned));
-    g.classList.toggle('gilded', Boolean(goal?.used?.includes(spot)));
+    g.classList.toggle('gilded', Boolean(goal?.gold?.includes(spot)));
     g.classList.toggle('revealed', Boolean(goal?.revealed?.includes(spot)));
   }
   const bar = $('goal');
@@ -322,11 +322,9 @@ function showGoal(goal) {
   if (!goal) return;
   bar.classList.toggle('met', goal.met);
   bar.classList.toggle('failed', Boolean(lost));
-  bar.style.setProperty('--done', lost ? 0 : Math.min(1, goal.progress / goal.target));
   // the goal in a few big words; under it the progress and only what is happening right now
   $('goal-name').textContent = mvp ? 'DOUBLE POINTS!' : lost ? 'GOAL LOST' : goal.task;
-  $('goal-task').textContent = mvp ? `MVP ${mvp.brief} +${mvp.points}`
-    : lost || [goal.headline, goal.note].filter(Boolean).join(' · ');
+  $('goal-task').textContent = mvp ? `MVP ${mvp.brief} +${mvp.points}` : lost || goal.note || '';
   $('goal-count').textContent = mvp || lost ? '' : `${Math.min(goal.progress, goal.target)}/${goal.target}`;
   fitLine($('goal-name'), 44);
   fitLine($('goal-task'), 30); // after the count, which takes its share of the line

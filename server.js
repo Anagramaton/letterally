@@ -14,27 +14,27 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const ROUND_SECONDS = Number(process.env.ROUND_SECONDS) || 210;
 const VOTE_SECONDS = Number(process.env.VOTE_SECONDS) || 15; // chat picks the team goal before each round
-const BONUS_SECONDS = Number(process.env.BONUS_SECONDS) || 45; // extra time earned by reaching the goal...
-const BONUS_MULTIPLIER = 2; // ...in which every word is worth this much more
-// goals with two tiers earn this much time instead: the first figure for the first tier, the second for the second
+// reaching the team goal earns extra time: the first figure for its first tier, the second for its second...
 const TIER_SECONDS = (process.env.TIER_SECONDS || '30,60').split(',').map(Number);
+const BONUS_MULTIPLIER = 2; // ...in which every word is worth this much more
 const MVP_POINTS = 1000; // for whoever did the most towards a goal that was reached
 const HEARTBEAT_SECONDS = Number(process.env.HEARTBEAT_SECONDS) || 30; // Heartbeat: longest a player may go without a word
-const LAG_GRACE_SECONDS = 5; // Word Chain and Bullseye: a spoiling word this soon after another is let off (chat lag)
-const MAX_SLIPS = 3; // Banned Letter: this many words using it and the goal is lost...
-const BANNED_SHARE = 0.45; // ...and the letter picked is in about this share of the board's common words
+const HEARTBEAT_TIERS = [25, 50]; // ...and the words each tier takes
+const RED_GOLD_TIERS = [35, 60]; // Banned and Golden Letter: words each tier takes
+const BANNED_SHARE = 0.45; // the red letter is in about this share of the board's common words, the gold one in the rest
 const BIG_WORD = 7; // Go Big: letters that make a word big...
+const BIG_TIERS = [[10, 3], [15, 5]]; // ...each tier takes this many big words, or this many players with one...
 const BIG_WORDS_ON_BOARD = 32; // ...and how many common ones its board must hold
 const TOP_WORDS = 10; // Top 10 Hunt: how many of the board's best words are in play...
-const TOP_TIERS = [5, 8]; // ...how many of them each tier takes...
-const TOP_FINDERS = 3; // ...found by at least this many different players
+const TOP_TIERS = [[4, TOP_WORDS], [3, 5]]; // ...and each tier takes [this many, of the best this many]
 const SEVEN_TIERS = [12, 20]; // Lucky Sevens: 7-letter words each tier takes...
 const SEVENS_ON_BOARD = 22; // ...and how many common ones its board must hold
 const LETTER_TIERS = [18, 30]; // Letter Hunt: words starting with the letter each tier takes...
 const LETTER_WORDS_ON_BOARD = 30; // ...and how many common ones its board must hold
-const TILE_SHARE = 0.9; // Board Sweep: share of the tiles that the words have to pass through
+const SWEEP_WORDS_PER_TILE = 3; // Board Sweep: common words every tile must be in, so that all of them can be used
 const LIGHTS_OUT_AT = 20; // Lights Out: seconds in when the letters vanish and words start counting
-const BULLSEYE_LETTERS = 100; // Bullseye: what the letters found have to add up to, exactly
+const DARK_WORDS = 35; // Lights Out: words found in the dark for its second tier
+const SNOWBALL_TIERS = [5, 10]; // Snowball: words built on another player's that each tier takes
 const OFFERED_GOALS = 4; // how many goals chat gets to choose between each time
 const MISSED_SECONDS = 9; // results page: the missed words first...
 const PODIUM_SECONDS = 10; // ...then the winners podium (about 3s to animate in, 7s to look at)...
@@ -54,6 +54,7 @@ const MIN_LEN = 4;
 const MAX_LEN = 13;
 const RADIUS = 3;
 const TILE_COUNT = 3 * RADIUS * (RADIUS + 1) + 1;
+const MOST_TILES = Math.ceil(0.75 * TILE_COUNT); // the tiles Board Sweep's and Lights Out's first tiers take
 const DATA_DIR = path.join(__dirname, 'data');
 const LEADERBOARD_FILE = path.join(DATA_DIR, 'leaderboard.json');
 
@@ -462,7 +463,9 @@ let countdownLeft = 0;
 let offered = []; // the goals chat can vote on this time
 let votes = new Map(); // player id -> index into offered
 let goal = null; // the team goal chat voted for
+let banked = 0; // tiers of it already reached, which the team keeps whatever happens next
 let banned = ''; // the letter Banned Letter forbids on this board
+let golden = ''; // the letter Golden Letter wants in words on this board
 let starter = ''; // the letter Letter Hunt wants words to start with on this board
 let topWords = []; // the highest scoring common words on this board, best first
 let bonus = false; // the goal was reached and the double-points time is running
@@ -470,15 +473,17 @@ let bonusSeconds = 0; // how long that time is
 let mvp = null;
 
 // ---------- Team goals ----------
-// Chat votes for one before each round, out of a random few. Each tests something different (pace, order,
-// restraint, skill, hunting, length, first letter, coverage, memory, precision) and any one player can sink
-// it: reaching the target only counts if everyone who has found a word has also added something to the goal.
-// A goal has one target, or tiers: rising counts that each earn their own bonus time.
+// Chat votes for one before each round, out of a random few. Each tests something different (pace,
+// restraint, aim, skill, hunting, length, first letter, coverage, memory, building) and none has players
+// take turns. Every goal has two tiers, each worth more bonus time (TIER_SECONDS). The second only counts
+// once the first is done, and a tier reached is kept whatever happens later. Where a goal has owes, a tier
+// also needs everyone who has found a word to have added something to it.
 // credit() is what one word adds (seen is scratch space for one pass over the round's claims, oldest
 // first); whoever adds the most is the MVP. judge() reads the finished pass: why the goal is lost, what
-// the bar should say right now, or the progress when it isn't just the credit added up. It returns
-// waived when not everyone can be asked to add something, held while something other than the count keeps
-// the goal from being met, and anything else it returns goes to the overlay.
+// the bar should say right now, or the progress when it isn't just the credit added up. A goal whose tiers
+// count different things returns steps, a [have, need] for each, and anything else it returns goes to the
+// overlay.
+// tiers is what each one takes: a count or, where judge() works out the steps, words for the vote screen.
 // task explains a goal on the vote screen. brief names it in the board's frame, which has little room, so
 // brief, owes and judge's words leave out the target and anything another of them already says.
 
@@ -497,7 +502,7 @@ function starters(words) {
 
 const GOALS = [
   // PACE: once you're in, you can't stop
-  { name: 'HEARTBEAT', task: `words, nobody goes ${HEARTBEAT_SECONDS}s without one`, target: 100,
+  { name: 'HEARTBEAT', task: `words, nobody goes ${HEARTBEAT_SECONDS}s without one`, tiers: HEARTBEAT_TIERS,
     brief: `Words, nobody quiet ${HEARTBEAT_SECONDS}s`,
     credit: ({ id, nickname, at }, seen) => {
       seen.players ||= new Map(); // player id -> their latest word
@@ -513,74 +518,51 @@ const GOALS = [
       if (dead || left < 0) return { failed: `${quietest.nickname} went quiet` };
       return { note: left <= 15 && `${quietest.nickname}: ${left}s left!` };
     } },
-  // ORDER: every word has to hand over to the next, and nobody goes twice in a row
-  { name: 'WORD CHAIN', task: 'words, last letter starts next, take turns', target: 15, owes: 'a link',
-    brief: 'Word chain, take turns',
-    credit: ({ id, word, nickname, at }, seen) => {
-      const link = !seen.letter || (word[0] === seen.letter && id !== seen.id);
-      // beaten to it: someone else used that letter moments ago, so this word is ignored
-      if (!link && id !== seen.id && word[0] === seen.before && at - seen.at <= LAG_GRACE_SECONDS) return 0;
-      seen.snapped = !link && `${nickname} ${id === seen.id ? 'went twice' : 'broke it'}!`;
-      seen.length = link ? (seen.length || 0) + 1 : 1; // a wrong word starts a new chain
-      seen.best = Math.max(seen.best || 0, seen.length);
-      Object.assign(seen, { before: seen.letter, letter: word.at(-1), id, at });
-      return link ? 1 : 0;
-    },
-    // once the chain has been long enough it is banked, and can't be broken any more
-    judge: ({ best = 0, length = 0, letter, snapped }, { target }) => ({
-      ...(letter && { task: `Start with ${letter.toUpperCase()}, take turns` }), // replaces brief in the frame
-      progress: best >= target ? target : length,
-      note: best < target && snapped,
-    }) },
-  // RESTRAINT: a word using the red letter still scores for its finder, but costs the team a life
-  { name: 'BANNED LETTER', task: `words with no red letter, ${MAX_SLIPS} slips lose`, target: 75, owes: 'a word',
+  // RESTRAINT: words with the red letter don't count
+  { name: 'BANNED LETTER', task: 'words without the red letter', tiers: RED_GOLD_TIERS, owes: 'a word',
     get brief() { return `Words without ${banned.toUpperCase()}`; },
-    bans: true,
-    credit: ({ word, nickname }, seen) => {
-      if (!word.includes(banned)) return 1;
-      seen.slips = (seen.slips || 0) + 1;
-      if (seen.slips <= MAX_SLIPS) seen.slipper = nickname;
-      return 0;
-    },
-    judge: ({ slips = 0, slipper }) => {
-      if (slips >= MAX_SLIPS) return { failed: `${slipper} took the last life` };
-      return { name: '♥'.repeat(MAX_SLIPS - slips), note: slips && `${slipper} slipped!` };
-    } },
-  // SKILL: everyone has to pull out a long one
-  { name: 'GO BIG', task: `words of ${BIG_WORD}+ letters, 2 from everyone`, target: 25, min: 2, owes: 'more',
-    brief: `${BIG_WORD}+ letter words, 2 each`,
+    credit: ({ word }) => (word.includes(banned) ? 0 : 1),
+    judge: () => ({ banned }) }, // the overlay turns the tiles holding it red
+  // AIM: only words with the gold letter count
+  { name: 'GOLDEN LETTER', task: 'words with the gold letter', tiers: RED_GOLD_TIERS, owes: 'a word',
+    get brief() { return `Words with ${golden.toUpperCase()}`; },
+    credit: ({ word }) => (word.includes(golden) ? 1 : 0),
+    // the overlay turns the tiles holding it gold
+    judge: () => ({ gold: tiles.filter((t) => t.letter.includes(golden)).map((t) => key(t.q, t.r)) }) },
+  // SKILL: long words, from as many players as possible
+  { name: 'GO BIG', task: `${BIG_WORD}+ letter words`,
+    tiers: BIG_TIERS.map(([words, players]) => `${words} or ${players} players`),
+    brief: `${BIG_WORD}+ letter words`,
     fits: (words) => words.filter((w) => w.length >= BIG_WORD && common.has(w)).length >= BIG_WORDS_ON_BOARD,
-    credit: ({ word }) => (word.length >= BIG_WORD ? 1 : 0) },
-  // HUNT: the board's best words, which can't all go to one or two players
-  { name: 'TOP 10 HUNT', task: `Top ${TOP_WORDS} words, ${TOP_FINDERS}+ finders`, tiers: TOP_TIERS,
-    brief: `Best ${TOP_WORDS} words, ${TOP_FINDERS}+ finders`,
-    credit: ({ word, id, nickname }, seen) => {
-      if (!topWords.includes(word)) return 0;
-      (seen.finds ||= []).push({ word, id, nickname });
+    credit: ({ word, id }, seen) => {
+      if (word.length < BIG_WORD) return 0;
+      (seen.finders ||= new Set()).add(id);
       return 1;
     },
-    judge: ({ finds = [] }) => {
-      const finders = new Set(finds.map((f) => f.id)).size;
-      // too few top words left to bring in enough different players
-      if (finders + TOP_WORDS - finds.length < TOP_FINDERS) {
-        const taken = ({ id }) => finds.filter((f) => f.id === id).length;
-        const hog = finds.reduce((most, f) => (taken(f) > taken(most) ? f : most));
-        return { failed: `${hog.nickname} took too many!` };
-      }
+    // either way does a tier: that many big words, or that many players with one
+    judge: ({ finders = new Set() }, { total }) => {
+      const steps = BIG_TIERS.map(([words, players]) =>
+        (finders.size >= players ? [players, players] : [total, words]));
+      const next = BIG_TIERS[steps.findIndex(([have, need]) => have < need)];
+      return { steps, note: next && `${finders.size}/${next[1]} players or` }; // the word count follows
+    } },
+  // HUNT: the board's best words
+  { name: 'TOP 10 HUNT', task: 'best words on the board',
+    tiers: TOP_TIERS.map(([n, of]) => `${n} of the top ${of}`),
+    brief: `Best ${TOP_WORDS} words`,
+    credit: ({ word }, seen) => {
+      if (!topWords.includes(word)) return 0;
+      (seen.found ||= new Set()).add(word);
+      return 1;
+    },
+    judge: ({ found = new Set() }) => {
+      const steps = TOP_TIERS.map(([n, of]) => [topWords.slice(0, of).filter((w) => found.has(w)).length, n]);
+      const [, of] = TOP_TIERS.at(steps.findIndex(([have, need]) => have < need)); // the last once all are done
       // no letters are given away: only how long the words still to find are (the range, while more than 3 are)
-      const left = topWords.filter((w) => !finds.some((f) => f.word === w)).map((w) => w.length);
+      const left = topWords.slice(0, of).filter((w) => !found.has(w)).map((w) => w.length);
       const range = [...new Set([Math.min(...left), Math.max(...left)])].join('-'); // one figure if they match
       const lengths = left.length > 3 ? range : left.join(', ');
-      const missing = TOP_FINDERS - finders; // players who still have to get one
-      return {
-        // said only once every word still unfound has to go to someone who has none yet
-        name: missing > 0 && missing === left.length && 'New players only!',
-        // with enough words for a tier, too few finders is what is in the way
-        note: missing > 0 && finds.length >= TOP_TIERS[0] ? `${missing} more finder${missing > 1 ? 's' : ''} needed`
-          : left.length > 0 && `${lengths} letters`,
-        held: missing > 0,
-        waived: true, // there aren't enough top words for everyone to have one
-      };
+      return { steps, task: `Best ${of} words`, note: left.length > 0 && `${lengths} letters` };
     } },
   // LENGTH: exactly one size, so shorter and longer finds are no help
   { name: 'LUCKY SEVENS', task: '7-letter words', tiers: SEVEN_TIERS, owes: 'a seven',
@@ -593,17 +575,22 @@ const GOALS = [
     get brief() { return `Words starting with ${starter.toUpperCase()}`; },
     fits: (words) => starters(words.filter((w) => common.has(w))).length > 0,
     credit: ({ word }) => (word[0] === starter ? 1 : 0) },
-  // COVERAGE: between them the words have to pass through most of the board
-  { name: 'BOARD SWEEP', task: `tiles used (${TILE_SHARE * 100}% of the board)`, target: Math.ceil(TILE_SHARE * TILE_COUNT),
-    owes: 'a new tile',
+  // COVERAGE: between them the words have to pass through the whole board
+  { name: 'BOARD SWEEP', task: 'tiles used', tiers: [MOST_TILES, TILE_COUNT],
     brief: 'Tiles used',
+    // every tile has to be in a few common words, or the board might never be used up
+    fits: (words, paths) => {
+      const reach = new Map(); // tile -> how many common words pass through it
+      for (const word of words.filter((w) => common.has(w))) {
+        for (const c of paths.get(word)) reach.set(key(c.q, c.r), (reach.get(key(c.q, c.r)) || 0) + 1);
+      }
+      return reach.size === TILE_COUNT && [...reach.values()].every((n) => n >= SWEEP_WORDS_PER_TILE);
+    },
     credit: ({ path }, seen) => markTiles(path, seen),
-    judge: ({ used = new Set() }) => ({
-      used: [...used], // the overlay turns these tiles gold
-      waived: used.size === TILE_COUNT, // no tile left for anyone to add
-    }) },
+    judge: ({ used = new Set() }) => ({ gold: [...used] }) }, // the overlay turns these tiles gold
   // MEMORY: the letters vanish, and words found in the dark bring back the tiles they use
-  { name: 'LIGHTS OUT', task: 'words in the dark, 3+ from everyone', target: 40, min: 3, owes: 'more',
+  { name: 'LIGHTS OUT', task: 'words in the dark, 3+ from everyone',
+    tiers: ['75% of tiles', `${DARK_WORDS} words`], min: 3, owes: 'more',
     brief: 'Words in the dark, 3 each',
     opens: LIGHTS_OUT_AT, // no word is accepted before this
     credit: ({ path, at }, seen) => {
@@ -611,34 +598,31 @@ const GOALS = [
       markTiles(path, seen);
       return 1;
     },
-    judge: ({ used = new Set() }, { now }) => (now < LIGHTS_OUT_AT
-      ? { note: `Words open in ${LIGHTS_OUT_AT - now}s`, prepare: true } // the overlay puts up a warning
-      : { dark: true, revealed: [...used] }) },
-  // PRECISION: the letters of every word add up, and have to land exactly on the target
-  { name: 'BULLSEYE', task: 'letters exactly, go over and lose', target: BULLSEYE_LETTERS,
-    brief: 'Letters, land exactly',
-    credit: ({ word, nickname, at }, seen) => {
-      if (seen.over || seen.total === BULLSEYE_LETTERS) return 0; // lost, or already landed
-      const total = (seen.total || 0) + word.length;
-      // past the target, or so close under it that no word is short enough to finish
-      if (total !== BULLSEYE_LETTERS && total > BULLSEYE_LETTERS - MIN_LEN) {
-        if (at - seen.at <= LAG_GRACE_SECONDS) return 0; // sent before they could see the last word land
-        seen.over = `${nickname} ${total > BULLSEYE_LETTERS ? 'went over' : `left it stuck at ${total}`}!`;
-      }
-      Object.assign(seen, { total, at });
-      return word.length;
-    },
-    judge: ({ total = 0, over }, { target }) => (over ? { failed: over } : {
-      name: total === target && 'BULLSEYE!',
-      waived: total === target, // no word can be added once it has landed
+    // the first tier counts the tiles brought back, the second the words
+    judge: ({ used = new Set() }, { total, now }) => ({
+      steps: [[used.size, MOST_TILES], [total, DARK_WORDS]],
+      ...(used.size < MOST_TILES && { task: 'Tiles lit, 3 words each' }), // replaces brief in the frame
+      ...(now < LIGHTS_OUT_AT
+        ? { note: `Words open in ${LIGHTS_OUT_AT - now}s`, prepare: true } // the overlay puts up a warning
+        : { dark: true, revealed: [...used] }),
     }) },
+  // BUILDING: a word counts when it has another player's earlier word inside it
+  { name: 'SNOWBALL', task: "words containing another player's word", tiers: SNOWBALL_TIERS, owes: 'a snowball',
+    brief: "Build on others' words",
+    credit: ({ word, id }, seen) => {
+      seen.found ||= [];
+      const built = seen.found.some((f) => f.id !== id && word.includes(f.word));
+      seen.found.push({ word, id });
+      return built ? 1 : 0;
+    } },
 ];
 
 // TikTok names run long, and the goal bar only has room for the start of one
 const short = (name) => ([...name].length > 11 ? `${[...name].slice(0, 10).join('')}…` : name);
 
-// where the round's claims leave a goal: progress, each player's share, and whether it is met or lost
-function goalStatus({ credit, judge, owes, target, tiers, min = 1 }) {
+// where the round's claims leave a goal: the tiers reached, how far along the next one is, each player's
+// share, and whether it is lost. locked is the tiers already won, which nothing takes away again.
+function goalStatus({ credit, judge, owes, tiers, min = 1 }, locked = 0) {
   const seen = {};
   const shares = new Map();
   let total = 0;
@@ -647,52 +631,61 @@ function goalStatus({ credit, judge, owes, target, tiers, min = 1 }) {
     total += n;
     shares.set(claim.id, (shares.get(claim.id) || 0) + n);
   }
-  const { name, progress = total, failed, note, waived, held, ...extra } =
-    judge?.(seen, { target, now: ROUND_SECONDS - timeLeft }) || {};
+  const { progress = total, steps = tiers.map((n) => [progress, n]), failed, note, ...extra } =
+    judge?.(seen, { total, now: ROUND_SECONDS - timeLeft }) || {};
   // everyone who has found a word has to have added something (min of it, where a goal asks for more)
-  const owing = waived || !owes ? [] : [...roundScores.values()].filter((p) => !(shares.get(p.id) >= min)).map((p) => short(p.nickname));
+  const owing = !owes ? [] : [...roundScores.values()].filter((p) => !(shares.get(p.id) >= min)).map((p) => short(p.nickname));
   const waiting = !owing.length ? ''
     : owing.length === 1 ? `${owing[0]} owes ${owes}`
     : `${owing[0]} +${owing.length - 1} owe ${owes}`;
-  const reached = (tiers || [target]).filter((n) => progress >= n).length; // targets passed
-  const met = !failed && !held && !owing.length && reached > 0;
+  const next = steps.findIndex(([have, need]) => have < need); // the first tier still short of its count
+  const passed = next < 0 ? steps.length : next;
+  // the tiers won: those passed now with nothing holding them up, and any locked in earlier
+  const reached = Math.max(locked, failed || owing.length ? 0 : passed);
+  // a failure after a tier is locked in only ends the chase for the next one: the tier won stays on show
+  const over = Boolean(failed) && reached > 0;
+  const [have, need] = steps[over ? reached - 1 : Math.min(passed, steps.length - 1)];
   return {
     ...extra,
     shares,
-    name,
-    progress,
-    failed,
-    // the count being worked towards: with tiers, the first one not passed yet
-    target: tiers ? tiers[Math.min(reached, tiers.length - 1)] : target,
-    // tiers only: the bonus time secured so far
-    won: tiers && met ? TIER_SECONDS[reached - 1] : undefined,
-    // once a target is reached, who is still holding it up matters most
-    note: (reached && waiting) || note || waiting,
-    met,
+    progress: over ? need : have,
+    target: need,
+    failed: over ? undefined : failed,
+    reached,
+    won: TIER_SECONDS[reached - 1], // the bonus time secured so far
+    // once a count is passed, who is still holding it up matters most; with every tier won, nothing is left to say
+    note: reached === steps.length ? '' : over ? failed : (passed && waiting) || note || waiting,
+    met: reached > 0,
   };
 }
 
-// the letter in closest to BANNED_SHARE of these words, so dodging it takes care without being hopeless
-function pickBanned(words) {
-  const off = (letter) => Math.abs(words.filter((w) => w.includes(letter)).length / words.length - BANNED_SHARE);
+// the active goal's status. A tier it reaches stays reached, so this runs on every claim and tick
+function activeStatus() {
+  const status = goalStatus(goal, banked);
+  banked = status.reached;
+  return status;
+}
+
+// the letter in closest to this share of these words
+function pickLetter(words, share) {
+  const off = (letter) => Math.abs(words.filter((w) => w.includes(letter)).length / words.length - share);
   return [...'abcdefghijklmnopqrstuvwxyz'].reduce((best, letter) => (off(letter) < off(best) ? letter : best));
 }
 
 // what the overlay shows about this round's goal (nothing while voting, or when nobody voted)
 const goalView = () => {
   if (!goal) return null;
-  const { name, brief: task, target, bans } = goal;
-  if (bonus) return { name, task, target, progress: target, met: true, mvp };
-  const { shares, name: headline, ...status } = goalStatus(goal);
-  return { task, target, banned: bans ? banned : undefined, ...status, headline };
+  if (bonus) return { met: true, mvp };
+  const { shares, ...status } = activeStatus();
+  return { task: goal.brief, ...status };
 };
 
 const voteView = () => ({
   seconds: countdownLeft,
-  goals: offered.map(({ name, task, target, tiers }, i) => ({
+  goals: offered.map(({ name, task, tiers }, i) => ({
     name,
-    // a tiered goal lists what each count is worth, in place of the one target
-    task: tiers ? `${task}: ${tiers.map((n, t) => `${n} = +${TIER_SECONDS[t]}s`).join(', ')}` : `${target} ${task}`,
+    // then what each tier is worth, each kept whole when the line wraps
+    task: `${task}: ${tiers.map((n, t) => `${n} = +${TIER_SECONDS[t]}s`.replaceAll(' ', '\u00a0')).join(', ')}`,
     votes: [...votes.values()].filter((v) => v === i).length,
   })),
 });
@@ -785,12 +778,14 @@ function startRound(chosen) {
     solutions = solve(tiles);
     attempts++;
     // some goals also need the board to be able to carry them
-  } while ((solutions.size < MIN_WORDS || chosen?.fits?.([...solutions.keys()]) === false) && attempts < 500);
+  } while ((solutions.size < MIN_WORDS || chosen?.fits?.([...solutions.keys()], solutions) === false) && attempts < 500);
   claimed = new Map();
   roundScores = new Map();
   goal = chosen;
+  banked = 0;
   const usual = [...solutions.keys()].filter((w) => common.has(w));
-  banned = pickBanned(usual);
+  banned = pickLetter(usual, BANNED_SHARE);
+  golden = pickLetter(usual, 1 - BANNED_SHARE);
   starter = randomItem(starters(usual)) || 's';
   topWords = usual
     .sort((a, b) => wordPoints(b, solutions.get(b)) - wordPoints(a, solutions.get(a)))
@@ -804,11 +799,14 @@ function startRound(chosen) {
 // the main clock has run out: a reached goal earns double-points time, otherwise the round is over
 function finishMain() {
   // every goal's numbers, voted for or not, to help tune the targets
-  console.log(`Goal progress: ${GOALS.map((g) => `${g.name} ${goalStatus(g).progress}/${g.tiers || g.target}`).join(', ')}`);
-  const status = goal && goalStatus(goal);
+  console.log(`Goal progress: ${GOALS.map((g) => {
+    const { progress, target, reached } = goalStatus(g);
+    return `${g.name} ${progress}/${target}${reached ? ` (tier ${reached})` : ''}`;
+  }).join(', ')}`);
+  const status = goal && activeStatus();
   if (!status?.met) return endRound();
   bonus = true;
-  bonusSeconds = status.won || BONUS_SECONDS; // won is set by tiered goals only
+  bonusSeconds = status.won;
   payMvp();
   runClock(bonusSeconds);
   io.emit('bonus', { seconds: bonusSeconds, goal: goalView(), ...standings() });
