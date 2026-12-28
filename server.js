@@ -50,6 +50,7 @@ const CLIMB_STEPS = 100; // tile tweaks tried per board: higher gives more words
 const SUFFIX_WEIGHT = 25; // extra words that each long word ending on the suffix is worth while tweaking
 const SUFFIX_WORD_LEN = 6; // shortest word that earns SUFFIX_WEIGHT
 const PLANTED_SUFFIX_LEN = 8; // shortest suffix word laid on the board
+const PATH_CHOICES = 25; // paths built for each planted word, to keep the hardest one to follow
 const BRIDGE_TILES = 6; // single letters added to connect the planted words into more long words
 const BRIDGE_LEN = 8; // a bridge is scored on words from BIG_WORD to this many letters
 const MAX_REPEAT = 5;
@@ -178,9 +179,18 @@ function tileParts(word, pair) {
   return i < 0 ? [...word] : [...word.slice(0, i), pair, ...word.slice(i + 2)];
 }
 
+// how easy a path is to follow: one for each move along the wall, and one for each time a move goes the same
+// way as either of the two moves before it
+function easiness(path) {
+  const onWall = (c) => steps(c, { q: 0, r: 0 }) === RADIUS;
+  const moves = path.slice(1).map((c, i) => key(c.q - path[i].q, c.r - path[i].r));
+  return moves.reduce((n, move, i) => n + (onWall(path[i]) && onWall(path[i + 1]))
+    + (move === moves[i - 1]) + (move === moves[i - 2]), 0);
+}
+
 // Lays parts (one per tile) along a random path over cells. It may cross an earlier planted word on a matching
 // tile. So that the word can't be read straight off the board, the path keeps doubling back: no four tiles in
-// a row head one way, in a line or a zig-zag.
+// a row head one way, in a line or a zig-zag. Of the paths built, the hardest to follow is kept.
 function plantWord(letters, cells, parts) {
   const onBoard = new Set(cells.map((c) => key(c.q, c.r)));
   const placed = new Set(letters.values());
@@ -189,7 +199,10 @@ function plantWord(letters, cells, parts) {
     const have = letters.get(key(c.q, c.r));
     return have ? have === parts[i] : parts[i].length === 1 || !placed.has(parts[i]);
   };
-  for (let tries = 0; tries < 200; tries++) {
+  let best;
+  let least = Infinity;
+  let built = 0;
+  for (let tries = 0; tries < 200 && built < PATH_CHOICES; tries++) {
     const path = [];
     let options = cells.filter((c) => fits(c, 0));
     while (options.length) {
@@ -202,10 +215,13 @@ function plantWord(letters, cells, parts) {
           && (path.length < 3 || steps(c, path[path.length - 3]) < 3) && fits(c, path.length));
     }
     if (path.length === parts.length) {
-      path.forEach((c, i) => letters.set(key(c.q, c.r), parts[i]));
-      return path;
+      built++;
+      const score = easiness(path);
+      if (score < least) [best, least] = [path, score];
     }
   }
+  best?.forEach((c, i) => letters.set(key(c.q, c.r), parts[i]));
+  return best;
 }
 
 // lays the suffix word, the compound and the two-letter tile; null if the words could not both be fitted
@@ -328,18 +344,29 @@ function buildBoard() {
   const first = randomItem(board);
   first.bonus = 1;
   randomItem(board.filter((t) => t !== first)).bonus = 2;
-  return { tiles: board, placed };
+
+  // for the console: the finished board's other words that share the suffix, longest first
+  const solutions = solve(board);
+  const others = [...solutions.keys()].filter((w) => w !== long).sort((a, b) => b.length - a.length);
+  const sharing = others.filter((w) => endsOn(solutions.get(w), tail));
+  const elsewhere = others.filter((w) => w.endsWith(suffix) && !sharing.includes(w));
+  placed.splice(1, 0, // under the suffix word's line
+    `on its suffix tiles (${sharing.length}): ${sharing.join(', ')}`,
+    `-${suffix} on other tiles (${elsewhere.length}): ${elsewhere.join(', ')}`);
+  return { tiles: board, placed, solutions };
 }
+
+// whether a word's path finishes on the suffix tiles
+const endsOn = (path, tail) => tail.every((c, i) => {
+  const p = path[path.length - tail.length + i];
+  return p?.q === c.q && p?.r === c.r;
+});
 
 // what the tweaks try to raise: every word counts 1, long words ending on the suffix tiles count extra
 function rate(board, tail) {
   let total = 0;
   for (const [word, path] of solve(board)) {
-    const endsOnSuffix = word.length >= SUFFIX_WORD_LEN && tail?.every((c, i) => {
-      const p = path[path.length - tail.length + i];
-      return p?.q === c.q && p?.r === c.r;
-    });
-    total += endsOnSuffix ? 1 + SUFFIX_WEIGHT : 1;
+    total += word.length >= SUFFIX_WORD_LEN && endsOn(path, tail) ? 1 + SUFFIX_WEIGHT : 1;
   }
   return total;
 }
@@ -766,8 +793,7 @@ function boardPayload() {
 }
 
 function newBoard() {
-  const { tiles, placed } = buildBoard();
-  const solutions = solve(tiles);
+  const { tiles, placed, solutions } = buildBoard();
   return { tiles, placed, solutions, big: bigWords([...solutions.keys()]) };
 }
 
