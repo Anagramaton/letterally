@@ -941,9 +941,9 @@ function handleComment({ userId, uniqueId, nickname, profilePictureUrl, comment 
 function claimWord(user, typed) {
   // a goal can keep words shut for the start of the round (the bonus time never does)
   if (!bonus && ROUND_SECONDS - timeLeft < goal?.opens) return;
-  // a word typed backwards counts as the word it spells the right way round
+  // a word typed backwards counts as the word it spells the right way round, except a secret word
   const word = solutions.has(typed) ? typed : [...typed].reverse().join('');
-  if (!solutions.has(word) || claimed.has(word)) return;
+  if (!solutions.has(word) || claimed.has(word) || (word !== typed && secrets.has(word))) return;
 
   const path = solutions.get(word);
   const boost = bonus ? BONUS_MULTIPLIER : 1;
