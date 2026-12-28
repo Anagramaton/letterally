@@ -135,6 +135,8 @@ let COMPOUNDS = [...common].filter((word) => /^[a-pr-z]{7,13}$/.test(word) && [.
 // ---------- Board ----------
 const DIRS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
 const key = (q, r) => `${q},${r}`;
+// how many tiles apart two tiles are
+const steps = (a, b) => Math.max(Math.abs(a.q - b.q), Math.abs(a.r - b.r), Math.abs(a.q + a.r - b.q - b.r));
 
 const VOWEL_W = { a: 6, e: 13, i: 8, o: 6, u: 3.5 };
 const CONS_W = {
@@ -177,7 +179,8 @@ function tileParts(word, pair) {
 }
 
 // Lays parts (one per tile) along a random path over cells. It may cross an earlier planted word on a matching
-// tile, and of the paths tried, the one crossing on the most tiles wins.
+// tile. So that the word can't be read straight off the board, the path keeps doubling back: no four tiles in
+// a row head one way, in a line or a zig-zag.
 function plantWord(letters, cells, parts) {
   const onBoard = new Set(cells.map((c) => key(c.q, c.r)));
   const placed = new Set(letters.values());
@@ -186,8 +189,6 @@ function plantWord(letters, cells, parts) {
     const have = letters.get(key(c.q, c.r));
     return have ? have === parts[i] : parts[i].length === 1 || !placed.has(parts[i]);
   };
-  const shared = (path) => path.filter((c) => letters.has(key(c.q, c.r))).length;
-  let best;
   for (let tries = 0; tries < 200; tries++) {
     const path = [];
     let options = cells.filter((c) => fits(c, 0));
@@ -198,12 +199,13 @@ function plantWord(letters, cells, parts) {
       options = DIRS
         .map(([dq, dr]) => ({ q: last.q + dq, r: last.r + dr }))
         .filter((c) => onBoard.has(key(c.q, c.r)) && !path.some((p) => p.q === c.q && p.r === c.r)
-          && fits(c, path.length));
+          && (path.length < 3 || steps(c, path[path.length - 3]) < 3) && fits(c, path.length));
     }
-    if (path.length === parts.length && (!best || shared(path) > shared(best))) best = path;
+    if (path.length === parts.length) {
+      path.forEach((c, i) => letters.set(key(c.q, c.r), parts[i]));
+      return path;
+    }
   }
-  best?.forEach((c, i) => letters.set(key(c.q, c.r), parts[i]));
-  return best;
 }
 
 // lays the suffix word, the compound and the two-letter tile; null if the words could not both be fitted
