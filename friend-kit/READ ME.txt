@@ -15,6 +15,8 @@ You need a 64-bit Windows 10 or 11 PC. Nothing to install.
    any web page. If you're not sure how, ask me how mine is set up.
    To mute or unmute, press M, or click the speaker in the top right corner
    (it shows when your mouse is over the game).
+   To switch between the two music tracks, press T, or click the music note
+   next to the speaker.
 
 5. Go LIVE. The game finds your LIVE by itself (it checks every 30 seconds).
 

@@ -34,8 +34,8 @@ html, body {
   pointer-events: none;
 }
 
-/* ---------- Mute button (window corner; only shows while the mouse is over the page, so it stays off stream) ---------- */
-#mute {
+/* ---------- Music buttons (window corner; only show while the mouse is over the page, so they stay off stream) ---------- */
+#mute, #track {
   position: fixed;
   top: 12px;
   right: 12px;
@@ -51,7 +51,9 @@ html, body {
   transition: opacity 0.2s;
 }
 
-body:hover #mute, #mute:focus-visible { opacity: 1; }
+#track { right: 68px; }
+
+body:hover #mute, body:hover #track, #mute:focus-visible, #track:focus-visible { opacity: 1; }
 
 /* ---------- Found words (a scattered cloud, positioned by placeWord) ---------- */
 #words-grid {

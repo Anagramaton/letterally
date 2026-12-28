@@ -131,6 +131,7 @@
   </div>
 </div>
 
+<button id="track" title="Music: Hypnotic Groovy (T to switch)" aria-label="Switch music (T)">🎵</button>
 <button id="mute" title="Mute (M)" aria-label="Mute (M)">🔊</button>
 
 <script src="/socket.io/socket.io.js"></script>
@@ -1120,12 +1121,17 @@ function fanfare(epic) {
 
 // ---------- Background music ----------
 // Looped through Web Audio: a looping <audio> element leaves a gap at the seam, a looping
-// AudioBufferSourceNode is sample-accurate. Each new pass starts MUSIC_LOOP_AT seconds into the
+// AudioBufferSourceNode is sample-accurate. Each new pass starts loopAt seconds into the
 // last one, whose ending keeps ringing out over the new opening.
-const MUSIC_URL = '/audio/hypnotic%20Groovy.ogg';
+const TRACKS = [ // the first one plays at the start
+  { name: 'Hypnotic Groovy', url: '/audio/hypnotic%20Groovy.ogg', loopAt: 187.75 }, // 3:07.75
+  { name: 'Darkwave', url: '/audio/DarkwaveTrack.ogg', loopAt: 393.53 },            // 6:33.53
+];
 const MUSIC_VOLUME = 0.2;
-const MUSIC_LOOP_AT = 187.75; // 3:07.75
-let musicGain = null;
+let trackIndex = 0;
+let musicGain = null;   // shared by the tracks, so that switching keeps the clip's ducking
+let musicSource = null; // the track playing
+let musicRequest = 0;   // only the latest call to startMusic gets to play
 
 // a sound file, fetched and decoded, ready for a buffer source
 async function loadSound(ctx, url) {
@@ -1134,24 +1140,41 @@ async function loadSound(ctx, url) {
   return ctx.decodeAudioData(await res.arrayBuffer());
 }
 
+// plays TRACKS[trackIndex] from its beginning; the one before carries on until this one has loaded
 async function startMusic(ctx) {
-  const track = await loadSound(ctx, MUSIC_URL);
+  const request = ++musicRequest;
+  const { url, loopAt } = TRACKS[trackIndex];
+  const track = await loadSound(ctx, url);
+  if (request !== musicRequest) return; // switched again while this one was loading
   // mix the opening into the ending; after that, looping jumps to just past the mixed-in opening
-  const at = Math.round(MUSIC_LOOP_AT * track.sampleRate);
+  const at = Math.round(loopAt * track.sampleRate);
   const tail = track.length - at;
   for (let c = 0; c < track.numberOfChannels; c++) {
     const samples = track.getChannelData(c);
     for (let i = 0; i < tail; i++) samples[at + i] += samples[i];
   }
-  musicGain = ctx.createGain();
-  musicGain.gain.value = MUSIC_VOLUME;
+  if (!musicGain) {
+    musicGain = ctx.createGain();
+    musicGain.gain.value = MUSIC_VOLUME;
+    musicGain.connect(ctx.destination);
+  }
   const source = ctx.createBufferSource();
   source.buffer = track;
   source.loop = true;
   source.loopStart = tail / track.sampleRate;
   source.loopEnd = track.length / track.sampleRate;
-  source.connect(musicGain).connect(ctx.destination);
+  source.connect(musicGain);
+  musicSource?.stop();
+  musicSource = source;
   source.start();
+}
+
+const playMusic = () => startMusic(audio).catch((err) => console.error('Background music failed to start:', err));
+
+function switchTrack() {
+  trackIndex = (trackIndex + 1) % TRACKS.length;
+  $('track').title = `Music: ${TRACKS[trackIndex].name} (T to switch)`;
+  playMusic();
 }
 
 // ---------- Secret word clip ----------
@@ -1184,13 +1207,13 @@ for (const type of ['click', 'keydown']) {
     unlockAudio.abort();
     audio = new AudioContext();
     audio.resume(); // still inside the click/keypress, so the browser allows it
-    startMusic(audio).catch((err) => console.error('Background music failed to start:', err));
+    playMusic();
     loadSound(audio, CLIP_URL).then((buffer) => { clip = buffer; })
       .catch((err) => console.error('Secret word clip failed to load:', err));
   }, { capture: true, signal: unlockAudio.signal });
 }
 
-// ---------- Mute ----------
+// ---------- Mute and track switch ----------
 // suspending the AudioContext silences music and effects together (tone() already skips unless it is running).
 // The listeners above run first (capture), so audio exists even if muting is the very first click or key.
 let muted = false;
@@ -1201,8 +1224,14 @@ function toggleMute() {
   $('mute').textContent = muted ? '🔇' : '🔊';
 }
 $('mute').addEventListener('click', toggleMute);
+$('track').addEventListener('click', switchTrack);
+// a clicked button would take focus, and the next keypress would leave it showing on stream
+for (const id of ['mute', 'track']) $(id).addEventListener('mousedown', (e) => e.preventDefault());
 window.addEventListener('keydown', (e) => {
-  if (e.key.toLowerCase() === 'm' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) toggleMute();
+  if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+  const key = e.key.toLowerCase();
+  if (key === 'm') toggleMute();
+  else if (key === 't') switchTrack();
 });
 </script>
 </body>
