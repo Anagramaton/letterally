@@ -123,7 +123,7 @@
   <div id="countdown">
     <div class="panel">
       <h2>NEXT ROUND</h2>
-      <h3>TYPE A NUMBER TO VOTE</h3>
+      <h3>TYPE 1–4 TO VOTE</h3>
       <div id="goal-list"></div>
       <div class="vote-rule">Find a word in the first minute and you're in.<br>One player can sink it!</div>
       <div class="num" id="countdown-num">20</div>
@@ -330,13 +330,18 @@ function showGoal(goal) {
   fitLine($('goal-task'), 30); // after the count, which takes its share of the line
 }
 
-// the vote screen's numbered goals; whichever is ahead glows
+// the vote screen's numbered goals, each with how to do it and its two targets; whichever is ahead glows,
+// and a bar along the bottom of each shows its share of the votes
 function showVotes({ goals }) {
   const most = Math.max(...goals.map((g) => g.votes));
+  const all = goals.reduce((sum, g) => sum + g.votes, 0);
   $('goal-list').replaceChildren(...goals.map((g, i) => {
     const row = make('live-row' + (g.votes && g.votes === most ? ' leading' : ''));
+    row.style.setProperty('--share', all ? g.votes / all : 0);
+    const targets = make('vote-targets');
+    targets.append(...g.targets.map((target, t) => make('vote-target', `${'★'.repeat(t + 1)} ${target}`, 'span')));
     const text = make('vote-text');
-    text.append(make('vote-name', g.name), make('vote-task', g.task));
+    text.append(make('vote-name', g.name), make('vote-task', g.task), targets);
     row.append(make('rank', i + 1, 'span'), text, make('vote-count', g.votes, 'span'));
     return row;
   }));

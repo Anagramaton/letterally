@@ -486,9 +486,10 @@ let mvp = null;
 // the finished pass: why the goal is lost, what the bar should say right now, or the progress when it isn't
 // just the credit added up. A goal whose tiers count different things returns steps, a [have, need] for
 // each, and anything else it returns goes to the overlay.
-// tiers is what each one takes: a count or, where judge() works out the steps, words for the vote screen.
-// task explains a goal on the vote screen. brief names it in the board's frame, which has little room, so
-// brief, owes and judge's words leave out the target and anything another of them already says.
+// tiers is what each one takes: a count (of words, unless unit says otherwise) or, where judge() works out the
+// steps, words for the vote screen. task says how to do a goal, on the vote screen, which shows the tiers
+// under it. brief names it in the board's frame, which has little room, so brief, owes and judge's words leave
+// out the target and anything another of them already says.
 
 // adds a word's tiles to seen.used and returns how many of them are new
 function markTiles(path, seen) {
@@ -505,7 +506,7 @@ function starters(words) {
 
 const GOALS = [
   // PACE: once you're in, you can't stop
-  { name: 'HEARTBEAT', task: `words, nobody goes ${HEARTBEAT_SECONDS}s without one`, tiers: HEARTBEAT_TIERS,
+  { name: 'HEARTBEAT', task: `Keep finding words. Nobody can go ${HEARTBEAT_SECONDS}s without one.`, tiers: HEARTBEAT_TIERS,
     brief: `Words, nobody quiet ${HEARTBEAT_SECONDS}s`,
     credit: ({ id, nickname, at, late }, seen) => {
       if (late) return 1; // the word counts, and its finder can't go quiet on the team
@@ -523,19 +524,19 @@ const GOALS = [
       return { note: left <= 15 && `${quietest.nickname}: ${left}s left!` };
     } },
   // RESTRAINT: words with the red letter don't count
-  { name: 'BANNED LETTER', task: 'words without the red letter', tiers: RED_GOLD_TIERS, owes: 'a word',
+  { name: 'BANNED LETTER', task: 'Find words without the red letter. Everyone adds one.', tiers: RED_GOLD_TIERS, owes: 'a word',
     get brief() { return `Words without ${banned.toUpperCase()}`; },
     credit: ({ word }) => (word.includes(banned) ? 0 : 1),
     judge: () => ({ banned }) }, // the overlay turns the tiles holding it red
   // AIM: only words with the gold letter count
-  { name: 'GOLDEN LETTER', task: 'words with the gold letter', tiers: RED_GOLD_TIERS, owes: 'a word',
+  { name: 'GOLDEN LETTER', task: 'Find words with the gold letter. Everyone adds one.', tiers: RED_GOLD_TIERS, owes: 'a word',
     get brief() { return `Words with ${golden.toUpperCase()}`; },
     credit: ({ word }) => (word.includes(golden) ? 1 : 0),
     // the overlay turns the tiles holding it gold
     judge: () => ({ gold: tiles.filter((t) => t.letter.includes(golden)).map((t) => key(t.q, t.r)) }) },
   // SKILL: long words, from as many players as possible
-  { name: 'GO BIG', task: `${BIG_WORD}+ letter words`,
-    tiers: BIG_TIERS.map(([words, players]) => `${words} or ${players} players`),
+  { name: 'GO BIG', task: `Find words of ${BIG_WORD}+ letters. The more players, the better.`,
+    tiers: BIG_TIERS.map(([words, players]) => `${words} words or ${players} players`),
     brief: `${BIG_WORD}+ letter words`,
     fits: (words) => words.filter((w) => w.length >= BIG_WORD && common.has(w)).length >= BIG_WORDS_ON_BOARD,
     credit: ({ word, id }, seen) => {
@@ -551,7 +552,7 @@ const GOALS = [
       return { steps, note: next && `${finders.size}/${next[1]} players or` }; // the word count follows
     } },
   // HUNT: the board's best words
-  { name: 'TOP 10 HUNT', task: 'best words on the board',
+  { name: 'TOP 10 HUNT', task: 'Find the best words hidden on the board.',
     tiers: TOP_TIERS.map(([n, of]) => `${n} of the top ${of}`),
     brief: `Best ${TOP_WORDS} words`,
     credit: ({ word }, seen) => {
@@ -569,18 +570,18 @@ const GOALS = [
       return { steps, task: `Best ${of} words`, note: left.length > 0 && `${lengths} letters` };
     } },
   // LENGTH: exactly one size, so shorter and longer finds are no help
-  { name: 'LUCKY SEVENS', task: '7-letter words', tiers: SEVEN_TIERS, owes: 'a seven',
+  { name: 'LUCKY SEVENS', task: 'Find words of exactly 7 letters. Everyone adds one.', tiers: SEVEN_TIERS, owes: 'a seven',
     brief: '7-letter words',
     fits: (words) => words.filter((w) => w.length === 7 && common.has(w)).length >= SEVENS_ON_BOARD,
     credit: ({ word }) => (word.length === 7 ? 1 : 0) },
   // FIRST LETTER: only words that start with this board's letter count
-  { name: 'LETTER HUNT', task: 'Same first letter', tiers: LETTER_TIERS,
+  { name: 'LETTER HUNT', task: 'Find words starting with the same letter. Everyone adds one.', tiers: LETTER_TIERS,
     get owes() { return `${'aefhilmnorsx'.includes(starter) ? 'an' : 'a'} ${starter.toUpperCase()} word`; },
     get brief() { return `Words starting with ${starter.toUpperCase()}`; },
     fits: (words) => starters(words.filter((w) => common.has(w))).length > 0,
     credit: ({ word }) => (word[0] === starter ? 1 : 0) },
   // COVERAGE: between them the words have to pass through the whole board
-  { name: 'BOARD SWEEP', task: 'tiles used', tiers: [MOST_TILES, TILE_COUNT],
+  { name: 'BOARD SWEEP', task: 'Work together to use the tiles on the board.', tiers: [MOST_TILES, TILE_COUNT], unit: 'tiles',
     brief: 'Tiles used',
     // every tile has to be in a few common words, or the board might never be used up
     fits: (words, paths) => {
@@ -593,7 +594,7 @@ const GOALS = [
     credit: ({ path }, seen) => markTiles(path, seen),
     judge: ({ used = new Set() }) => ({ gold: [...used] }) }, // the overlay turns these tiles gold
   // MEMORY: the letters vanish, and words found in the dark bring back the tiles they use
-  { name: 'LIGHTS OUT', task: 'words in the dark, 3+ from everyone',
+  { name: 'LIGHTS OUT', task: 'Memorise the board, then find words in the dark. 3+ each.',
     tiers: ['75% of tiles', `${DARK_WORDS} words`], min: 3, owes: 'more',
     brief: 'Words in the dark, 3 each',
     opens: LIGHTS_OUT_AT, // no word is accepted before this
@@ -611,7 +612,7 @@ const GOALS = [
         : { dark: true, revealed: [...used] }),
     }) },
   // BUILDING: a word counts when it has another player's earlier word inside it
-  { name: 'SNOWBALL', task: "words containing another player's word", tiers: SNOWBALL_TIERS, owes: 'a snowball',
+  { name: 'SNOWBALL', task: "Make words that contain another player's word. Everyone adds one.", tiers: SNOWBALL_TIERS, owes: 'a snowball',
     brief: "Build on others' words",
     credit: ({ word, id }, seen) => {
       seen.found ||= [];
@@ -690,10 +691,10 @@ const goalView = () => {
 
 const voteView = () => ({
   seconds: countdownLeft,
-  goals: offered.map(({ name, task, tiers }, i) => ({
+  goals: offered.map(({ name, task, tiers, unit = 'words' }, i) => ({
     name,
-    // then what each tier is worth, each kept whole when the line wraps
-    task: `${task}: ${tiers.map((n, t) => `${n} = +${TIER_SECONDS[t]}s`.replaceAll(' ', '\u00a0')).join(', ')}`,
+    task,
+    targets: tiers.map((n) => (typeof n === 'number' ? `${n} ${unit}` : n)),
     votes: [...votes.values()].filter((v) => v === i).length,
   })),
 });

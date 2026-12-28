@@ -982,22 +982,38 @@ body:hover #mute, #mute:focus-visible { opacity: 1; }
 
 #countdown.show { display: flex; }
 
-/* the vote: each goal is a numbered row, on the same panel as the results */
-#countdown .panel { width: 980px; }
-#goal-list { display: flex; flex-direction: column; gap: 18px; }
-#goal-list .live-row { height: 128px; gap: 24px; padding: 0 44px 0 16px; border-radius: 64px; animation: none; }
+/* the vote: each goal is a numbered card, on the same panel as the results */
+#countdown .panel { width: 1000px; padding-top: 42px; padding-bottom: 36px; }
+#countdown h2 { margin-bottom: 14px; }
+#countdown h3 { margin-bottom: 22px; }
+#goal-list { display: flex; flex-direction: column; gap: 16px; }
+/* the fill along the bottom edge is the goal's share of the votes (--share); no transition, as the cards are redrawn every second */
+#goal-list .live-row {
+  position: relative;
+  height: auto;
+  gap: 24px;
+  padding: 12px 30px 18px 20px;
+  border-radius: 28px;
+  animation: none;
+  background:
+    linear-gradient(90deg, #c8964a, #f7e3a6) left bottom / calc(var(--share) * 100%) 8px no-repeat,
+    rgba(10, 29, 32, 0.85);
+}
 #goal-list .rank { width: 92px; height: 92px; font-size: 50px; background: linear-gradient(135deg, #f7e3a6, #c8964a); color: #2a1808; }
 #goal-list .leading { border-color: #f7e3a6; box-shadow: 0 0 26px rgba(245, 185, 95, 0.75); }
 .vote-text { flex: 1; min-width: 0; }
-.vote-name { font-size: 38px; }
-.vote-task { font: 700 26px/1.4 'Segoe UI', Arial, sans-serif; color: #9fe8d2; }
-.vote-count { font: 700 60px/1 'Bodoni MT', Didot, 'Playfair Display', Georgia, serif; color: #f5c453; }
-.vote-rule { margin-top: 26px; text-align: center; font: 700 28px/1.4 'Segoe UI', Arial, sans-serif; color: #ffb3a8; }
+.vote-name { font-size: 40px; line-height: 1.15; }
+.vote-task { margin-top: 4px; font: 700 30px/1.3 'Segoe UI', Arial, sans-serif; color: #eafff7; text-wrap: balance; }
+.vote-targets { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+.vote-target { padding: 2px 14px 4px; border: 2px solid rgba(232, 194, 122, 0.55); border-radius: 24px; font: 700 27px/1.3 'Segoe UI', Arial, sans-serif; color: #f5c453; white-space: nowrap; }
+/* up beside the name, so the text under it has the card's full width */
+.vote-count { position: absolute; top: 10px; right: 30px; font: 700 56px/1 'Bodoni MT', Didot, 'Playfair Display', Georgia, serif; color: #f5c453; }
+.vote-rule { margin-top: 22px; text-align: center; font: 700 28px/1.4 'Segoe UI', Arial, sans-serif; color: #ffb3a8; }
 
 #countdown .num {
-  margin-top: 34px;
+  margin-top: 18px;
   text-align: center;
-  font-size: 200px;
+  font-size: 130px;
   line-height: 1;
   color: #f5d7b8;
   text-shadow: 0 0 40px #7fe0c4, 0 0 70px #d9824f;
