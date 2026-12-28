@@ -45,6 +45,7 @@ const MVPS_SECONDS = 9; // ...and last the most-often MVPs
 const RESULTS_SECONDS = MISSED_SECONDS + PODIUM_SECONDS + ALLTIME_SECONDS + MVPS_SECONDS;
 const RETRY_SECONDS = Number(process.env.RETRY_SECONDS) || 30; // how often to look for the LIVE until it is up
 const MIN_WORDS = 30;
+const BOARD_CANDIDATES = 8; // boards built ahead of each round, to pick the one with the most long common words
 const CLIMB_STEPS = 100; // tile tweaks tried per board: higher gives more words but a longer pause
 const SUFFIX_WEIGHT = 25; // extra words that each long word ending on the suffix is worth while tweaking
 const SUFFIX_WORD_LEN = 6; // shortest word that earns SUFFIX_WEIGHT
@@ -116,6 +117,7 @@ const wordsAtLevels = (levels) => new Set(['english', 'english/american', 'engli
 const common = wordsAtLevels([10, 20, 35]);
 for (const word of secretWords) common.delete(word);
 const secrets = new Set(secretWords); // the overlay gives a claim of one its own routine
+const bigWords = (words) => words.filter((w) => w.length >= BIG_WORD && common.has(w)).length;
 
 // Compound words, found by splitting everyday words into two everyday words. A part that is really an
 // affix or fragment doesn't count. Parts come from levels 10 and 20: level 35 parts make many more false compounds.
@@ -229,13 +231,15 @@ function plantBoard(coords) {
   // the tiles that spell the suffix, where it last appears in the word
   const tileOf = parts.flatMap((part, i) => Array(part.length).fill(i)); // tile index of each letter
   const start = long.lastIndexOf(suffix);
-  return { letters, tail: path.slice(tileOf[start], tileOf[start + suffix.length - 1] + 1) };
+  const tail = path.slice(tileOf[start], tileOf[start + suffix.length - 1] + 1);
+  return { letters, tail, long, suffix, compound };
 }
 
 // A bridge is an empty tile where one letter would connect letters already down into new common 7 and 8
 // letter words. The one completing the most is filled, then the tiles are scanned again, so bridges can
-// build on each other.
+// build on each other. Returns the letters it laid and the words each one completed.
 function layBridges(letters, cells) {
+  const laid = [];
   for (let i = 0; i < BRIDGE_TILES; i++) {
     const spots = new Map(); // "q,r,letter" -> { q, r, letter, words it would complete }
     const tiles = cells.map((c) => ({ ...c, letter: letters.get(key(c.q, c.r)) }));
@@ -255,10 +259,12 @@ function layBridges(letters, cells) {
       best.push(spot);
       most = gain;
     }
-    if (!best.length) return;
-    const { q, r, letter } = randomItem(best); // ties at random, for variety
+    if (!best.length) break;
+    const { q, r, letter, words } = randomItem(best); // ties at random, for variety
     letters.set(key(q, r), letter);
+    laid.push({ letter, words: [...words].filter((w) => !have.has(w)) });
   }
+  return laid;
 }
 
 function buildBoard() {
@@ -271,8 +277,15 @@ function buildBoard() {
   let planted;
   do planted = plantBoard(coords);
   while (!planted);
-  const { letters, tail } = planted;
-  layBridges(letters, coords); // bridge tiles count as planted from here on
+  const { letters, tail, long, suffix, compound } = planted;
+  const bridges = layBridges(letters, coords); // bridge tiles count as planted from here on
+  // for the console: what was deliberately put on this board
+  const placed = [
+    `suffix word: ${long} (${suffix})`,
+    `compound: ${compound}`,
+    `two-letter tile: ${[...letters.values()].find((l) => l.length > 1)}`,
+    ...bridges.map(({ letter, words }) => `bridge ${letter}: ${words.join(', ')}`),
+  ];
 
   // planted tiles count toward the 12 vowel target
   const vowelTarget = 12 + Math.floor(Math.random() * 3);
@@ -308,7 +321,7 @@ function buildBoard() {
   const first = randomItem(board);
   first.bonus = 1;
   randomItem(board.filter((t) => t !== first)).bonus = 2;
-  return board;
+  return { tiles: board, placed };
 }
 
 // what the tweaks try to raise: every word counts 1, long words ending on the suffix tiles count extra
@@ -453,6 +466,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.use('/audio', express.static(path.join(__dirname, 'audio')));
 
 let state = 'idle'; // playing | results | countdown (chat is voting on the next goal)
+let candidates = []; // boards built ahead for the next round
 let tiles = [];
 let solutions = new Map();
 let claimed = new Map();
@@ -538,7 +552,7 @@ const GOALS = [
   { name: 'GO BIG', task: `Find words of ${BIG_WORD}+ letters. The more players, the better.`,
     tiers: BIG_TIERS.map(([words, players]) => `${words} words or ${players} players`),
     brief: `${BIG_WORD}+ letter words`,
-    fits: (words) => words.filter((w) => w.length >= BIG_WORD && common.has(w)).length >= BIG_WORDS_ON_BOARD,
+    fits: (words) => bigWords(words) >= BIG_WORDS_ON_BOARD,
     credit: ({ word, id }, seen) => {
       if (word.length < BIG_WORD) return 0;
       (seen.finders ||= new Set()).add(id);
@@ -744,6 +758,21 @@ function boardPayload() {
   };
 }
 
+function newBoard() {
+  const { tiles, placed } = buildBoard();
+  const solutions = solve(tiles);
+  return { tiles, placed, solutions, big: bigWords([...solutions.keys()]) };
+}
+
+// builds the boards the next round picks from, one a second so chat and sockets are handled in between
+function buildCandidates() {
+  candidates = [];
+  const timer = setInterval(() => {
+    candidates.push(newBoard());
+    if (candidates.length >= BOARD_CANDIDATES) clearInterval(timer);
+  }, 1000);
+}
+
 // chat picks the next goal by typing its number; the round starts when the countdown ends
 function startVote() {
   state = 'countdown';
@@ -781,13 +810,18 @@ function runClock(seconds) {
 }
 
 function startRound(chosen) {
-  let attempts = 0;
-  do {
-    tiles = buildBoard();
-    solutions = solve(tiles);
+  // some goals also need the board to be able to carry them
+  const usable = ({ solutions: found }) =>
+    found.size >= MIN_WORDS && chosen?.fits?.([...found.keys()], found) !== false;
+  // of the boards built ahead that will do, the one with the most long common words
+  let board = candidates.filter(usable).sort((a, b) => b.big - a.big)[0];
+  let attempts = candidates.length;
+  while (!board) { // none will do: build until one does, or settle for the 500th
+    const next = newBoard();
     attempts++;
-    // some goals also need the board to be able to carry them
-  } while ((solutions.size < MIN_WORDS || chosen?.fits?.([...solutions.keys()], solutions) === false) && attempts < 500);
+    if (usable(next) || attempts >= 500) board = next;
+  }
+  ({ tiles, solutions } = board);
   claimed = new Map();
   roundScores = new Map();
   goal = chosen;
@@ -800,7 +834,9 @@ function startRound(chosen) {
     .sort((a, b) => wordPoints(b, solutions.get(b)) - wordPoints(a, solutions.get(a)))
     .slice(0, TOP_WORDS);
   state = 'playing';
-  console.log(`New round: ${goal?.name ?? 'no goal'}, ${solutions.size} words (${attempts} boards tried)`);
+  console.log(`New round: ${goal?.name ?? 'no goal'}, ${solutions.size} words, ${board.big} common `
+    + `${BIG_WORD}+ letter (${attempts} boards tried)`);
+  for (const line of board.placed) console.log(`  ${line}`);
   runClock(ROUND_SECONDS);
   io.emit('board', boardPayload());
 }
@@ -848,6 +884,7 @@ function endRound() {
   };
   resultsAt = Date.now();
   io.emit('roundEnd', lastRoundEnd);
+  buildCandidates(); // the results screens leave plenty of time for the next round's boards
   setTimeout(startVote, RESULTS_SECONDS * 1000);
 }
 
@@ -981,5 +1018,6 @@ await loadWords();
 server.listen(PORT, () => {
   console.log(`Server on http://localhost:${PORT}`);
   connectTikTok();
+  buildCandidates(); // the first round has no results screens before it
   startVote();
 });
