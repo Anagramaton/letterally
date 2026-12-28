@@ -223,9 +223,9 @@ function plantBoard(coords) {
   const parts = tileParts(long, pair);
   const path = plantWord(letters, coords, parts);
   // failing a path through the two-letter tile, the compound spells that pair with single letters
-  if (!path || !(plantWord(letters, coords, tileParts(compound, pair)) || plantWord(letters, coords, [...compound]))) {
-    return null;
-  }
+  const compoundPath = path
+    && (plantWord(letters, coords, tileParts(compound, pair)) || plantWord(letters, coords, [...compound]));
+  if (!compoundPath) return null;
   if (![...letters.values()].some((l) => l.length > 1)) {
     const spot = randomItem(coords.filter((c) => !letters.has(key(c.q, c.r))));
     letters.set(key(spot.q, spot.r), randomItem(MULTI_TILES));
@@ -234,8 +234,13 @@ function plantBoard(coords) {
   const tileOf = parts.flatMap((part, i) => Array(part.length).fill(i)); // tile index of each letter
   const start = long.lastIndexOf(suffix);
   const tail = path.slice(tileOf[start], tileOf[start + suffix.length - 1] + 1);
-  return { letters, tail, long, suffix, compound };
+  return { letters, path, compoundPath, tail, long, suffix, compound };
 }
+
+// a path for the console, as "tile row.position": rows count from the top, positions from the left, both from 1
+const describePath = (letters, path) => path
+  .map((c) => `${letters.get(key(c.q, c.r))} ${c.r + RADIUS + 1}.${c.q - Math.max(-RADIUS, -RADIUS - c.r) + 1}`)
+  .join(' > ');
 
 // A bridge is an empty tile where one letter would connect letters already down into new common 7 and 8
 // letter words. The one completing the most is filled, then the tiles are scanned again, so bridges can
@@ -279,12 +284,12 @@ function buildBoard() {
   let planted;
   do planted = plantBoard(coords);
   while (!planted);
-  const { letters, tail, long, suffix, compound } = planted;
+  const { letters, path, compoundPath, tail, long, suffix, compound } = planted;
   const bridges = layBridges(letters, coords); // bridge tiles count as planted from here on
   // for the console: what was deliberately put on this board
   const placed = [
-    `suffix word: ${long} (${suffix})`,
-    `compound: ${compound}`,
+    `suffix word: ${long} (${suffix}): ${describePath(letters, path)}`,
+    `compound: ${compound}: ${describePath(letters, compoundPath)}`,
     `two-letter tile: ${[...letters.values()].find((l) => l.length > 1)}`,
     ...bridges.map(({ letter, words }) => `bridge ${letter}: ${words.join(', ')}`),
   ];
