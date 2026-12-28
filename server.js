@@ -18,6 +18,8 @@ const VOTE_SECONDS = Number(process.env.VOTE_SECONDS) || 15; // chat picks the t
 const TIER_SECONDS = (process.env.TIER_SECONDS || '30,60').split(',').map(Number);
 const BONUS_MULTIPLIER = 2; // ...in which every word is worth this much more
 const MVP_POINTS = 1000; // for whoever did the most towards a goal that was reached
+// a player whose first word comes later than this into the round can help the goal but not hurt it
+const JOIN_SECONDS = Number(process.env.JOIN_SECONDS) || 60;
 const HEARTBEAT_SECONDS = Number(process.env.HEARTBEAT_SECONDS) || 30; // Heartbeat: longest a player may go without a word
 const HEARTBEAT_TIERS = [25, 50]; // ...and the words each tier takes
 const RED_GOLD_TIERS = [35, 60]; // Banned and Golden Letter: words each tier takes
@@ -477,12 +479,13 @@ let mvp = null;
 // restraint, aim, skill, hunting, length, first letter, coverage, memory, building) and none has players
 // take turns. Every goal has two tiers, each worth more bonus time (TIER_SECONDS). The second only counts
 // once the first is done, and a tier reached is kept whatever happens later. Where a goal has owes, a tier
-// also needs everyone who has found a word to have added something to it.
+// also needs everyone on the team to have added something to it. The team is whoever found a word within
+// JOIN_SECONDS of words opening; anyone later can only help.
 // credit() is what one word adds (seen is scratch space for one pass over the round's claims, oldest
-// first); whoever adds the most is the MVP. judge() reads the finished pass: why the goal is lost, what
-// the bar should say right now, or the progress when it isn't just the credit added up. A goal whose tiers
-// count different things returns steps, a [have, need] for each, and anything else it returns goes to the
-// overlay.
+// first, and late marks a word from outside the team); whoever adds the most is the MVP. judge() reads
+// the finished pass: why the goal is lost, what the bar should say right now, or the progress when it isn't
+// just the credit added up. A goal whose tiers count different things returns steps, a [have, need] for
+// each, and anything else it returns goes to the overlay.
 // tiers is what each one takes: a count or, where judge() works out the steps, words for the vote screen.
 // task explains a goal on the vote screen. brief names it in the board's frame, which has little room, so
 // brief, owes and judge's words leave out the target and anything another of them already says.
@@ -504,7 +507,8 @@ const GOALS = [
   // PACE: once you're in, you can't stop
   { name: 'HEARTBEAT', task: `words, nobody goes ${HEARTBEAT_SECONDS}s without one`, tiers: HEARTBEAT_TIERS,
     brief: `Words, nobody quiet ${HEARTBEAT_SECONDS}s`,
-    credit: ({ id, nickname, at }, seen) => {
+    credit: ({ id, nickname, at, late }, seen) => {
+      if (late) return 1; // the word counts, and its finder can't go quiet on the team
       seen.players ||= new Map(); // player id -> their latest word
       const last = seen.players.get(id);
       // came back too late: remember whoever stopped first (the oldest last word)
@@ -622,19 +626,23 @@ const short = (name) => ([...name].length > 11 ? `${[...name].slice(0, 10).join(
 
 // where the round's claims leave a goal: the tiers reached, how far along the next one is, each player's
 // share, and whether it is lost. locked is the tiers already won, which nothing takes away again.
-function goalStatus({ credit, judge, owes, tiers, min = 1 }, locked = 0) {
+function goalStatus({ credit, judge, owes, tiers, min = 1, opens = 0 }, locked = 0) {
   const seen = {};
   const shares = new Map();
+  const team = new Set(); // the players in early enough to hold the goal back
   let total = 0;
   for (const claim of claimed.values()) {
-    const n = credit({ ...claim, nickname: short(claim.nickname) }, seen);
+    if (claim.at < opens + JOIN_SECONDS) team.add(claim.id);
+    const n = credit({ ...claim, nickname: short(claim.nickname), late: !team.has(claim.id) }, seen);
     total += n;
     shares.set(claim.id, (shares.get(claim.id) || 0) + n);
   }
   const { progress = total, steps = tiers.map((n) => [progress, n]), failed, note, ...extra } =
     judge?.(seen, { total, now: ROUND_SECONDS - timeLeft }) || {};
-  // everyone who has found a word has to have added something (min of it, where a goal asks for more)
-  const owing = !owes ? [] : [...roundScores.values()].filter((p) => !(shares.get(p.id) >= min)).map((p) => short(p.nickname));
+  // everyone on the team has to have added something (min of it, where a goal asks for more)
+  const owing = !owes ? [] : [...roundScores.values()]
+    .filter((p) => team.has(p.id) && !(shares.get(p.id) >= min))
+    .map((p) => short(p.nickname));
   const waiting = !owing.length ? ''
     : owing.length === 1 ? `${owing[0]} owes ${owes}`
     : `${owing[0]} +${owing.length - 1} owe ${owes}`;
