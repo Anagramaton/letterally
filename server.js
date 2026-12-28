@@ -45,7 +45,9 @@ const MVPS_SECONDS = 9; // ...and last the most-often MVPs
 const RESULTS_SECONDS = MISSED_SECONDS + PODIUM_SECONDS + ALLTIME_SECONDS + MVPS_SECONDS;
 const RETRY_SECONDS = Number(process.env.RETRY_SECONDS) || 30; // how often to look for the LIVE until it is up
 const MIN_WORDS = 30;
-const BOARD_CANDIDATES = 8; // boards built ahead of each round, to pick the one with the most long common words
+const BOARD_CANDIDATES = 8; // boards built ahead of each round, ranked by their long common words...
+const BOARD_PICKS = 3; // ...and one of this many best is played, at random
+const SUFFIX_COOLDOWN = 8; // rounds with other suffixes before a suffix can be played again
 const CLIMB_STEPS = 100; // tile tweaks tried per board: higher gives more words but a longer pause
 const SUFFIX_WEIGHT = 25; // extra words that each long word ending on the suffix is worth while tweaking
 const SUFFIX_WORD_LEN = 6; // shortest word that earns SUFFIX_WEIGHT
@@ -172,6 +174,7 @@ function shuffle(arr) {
   return arr;
 }
 let SUFFIX_WORDS = []; // { suffix, words }, filled once the word lists are loaded
+let recentSuffixes = []; // those of the rounds just played, newest first
 
 // a word as the tiles that spell it, using the two-letter tile for one occurrence of pair
 function tileParts(word, pair) {
@@ -226,7 +229,10 @@ function plantWord(letters, cells, parts) {
 
 // lays the suffix word, the compound and the two-letter tile; null if the words could not both be fitted
 function plantBoard(coords) {
-  const { suffix, words } = randomItem(SUFFIX_WORDS);
+  // a suffix played lately sits out, as does one that contains it or is part of it (-ally and -lly)
+  const fresh = SUFFIX_WORDS.filter(({ suffix }) =>
+    !recentSuffixes.some((r) => r.includes(suffix) || suffix.includes(r)));
+  const { suffix, words } = randomItem(fresh.length ? fresh : SUFFIX_WORDS);
   const long = randomItem(words);
   const compound = randomItem(COMPOUNDS);
   if (long === compound) return null;
@@ -353,7 +359,7 @@ function buildBoard() {
   placed.splice(1, 0, // under the suffix word's line
     `on its suffix tiles (${sharing.length}): ${sharing.join(', ')}`,
     `-${suffix} on other tiles (${elsewhere.length}): ${elsewhere.join(', ')}`);
-  return { tiles: board, placed, solutions };
+  return { tiles: board, placed, solutions, suffix };
 }
 
 // whether a word's path finishes on the suffix tiles
@@ -793,8 +799,8 @@ function boardPayload() {
 }
 
 function newBoard() {
-  const { tiles, placed, solutions } = buildBoard();
-  return { tiles, placed, solutions, big: bigWords([...solutions.keys()]) };
+  const board = buildBoard();
+  return { ...board, big: bigWords([...board.solutions.keys()]) };
 }
 
 // builds the boards the next round picks from, one a second so chat and sockets are handled in between
@@ -846,8 +852,8 @@ function startRound(chosen) {
   // some goals also need the board to be able to carry them
   const usable = ({ solutions: found }) =>
     found.size >= MIN_WORDS && chosen?.fits?.([...found.keys()], found) !== false;
-  // of the boards built ahead that will do, the one with the most long common words
-  let board = candidates.filter(usable).sort((a, b) => b.big - a.big)[0];
+  // of the boards built ahead that will do, one of the few with the most long common words
+  let board = randomItem(candidates.filter(usable).sort((a, b) => b.big - a.big).slice(0, BOARD_PICKS));
   let attempts = candidates.length;
   while (!board) { // none will do: build until one does, or settle for the 500th
     const next = newBoard();
@@ -855,6 +861,7 @@ function startRound(chosen) {
     if (usable(next) || attempts >= 500) board = next;
   }
   ({ tiles, solutions } = board);
+  recentSuffixes = [board.suffix, ...recentSuffixes].slice(0, SUFFIX_COOLDOWN);
   claimed = new Map();
   roundScores = new Map();
   goal = chosen;
